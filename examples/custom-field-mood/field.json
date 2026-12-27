@@ -1,0 +1,11 @@
+{
+  "format": "towrite.field/v1",
+  "id": "mood",
+  "label": "心情",
+  "icon": "☺",
+  "description": "示例拓展字段：点选心情，并由 Python 生成一句状态说明。",
+  "height": 132,
+  "span": 1,
+  "ui": {"entry": "panel.html"},
+  "backend": {"entry": "main.py", "timeoutMs": 5000}
+}

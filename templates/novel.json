@@ -1,0 +1,149 @@
+{
+  "format": "towrite.tab/v1",
+  "version": 1,
+  "id": "novel-chapters",
+  "name": "小说章节",
+  "icon": "book",
+  "color": "#A0714F",
+  "kind": "collection",
+  "description": "按卷分组管理章节标题与小说正文。",
+  "entryLabel": "章节",
+  "titleField": "title",
+  "coverField": null,
+  "subtitleFields": [],
+  "sections": [
+    {
+      "id": "main",
+      "title": "章节内容",
+      "fields": [
+        "title",
+        "volume",
+        "manuscript"
+      ]
+    }
+  ],
+  "fields": [
+    {
+      "id": "title",
+      "label": "标题",
+      "type": "title",
+      "required": true,
+      "span": 2,
+      "placeholder": "第 2 章 雨夜书店"
+    },
+    {
+      "id": "volume",
+      "label": "卷选择",
+      "type": "group",
+      "options": [
+        "第一卷",
+        "第二卷",
+        "第三卷"
+      ],
+      "span": 2,
+      "hideInView": true
+    },
+    {
+      "id": "manuscript",
+      "label": "小说",
+      "type": "novel",
+      "span": 2,
+      "hideLabel": true
+    }
+  ],
+  "views": [
+    {
+      "id": "list",
+      "type": "list",
+      "name": "列表",
+      "titleField": "title",
+      "subtitleFields": [],
+      "metaFields": []
+    },
+    {
+      "id": "board",
+      "type": "board",
+      "name": "组",
+      "groupBy": "volume",
+      "cardFields": []
+    }
+  ],
+  "defaultView": "list",
+  "sampleNovels": {
+    "nov_demo0001": {
+      "format": "towrite.novel/v1",
+      "id": "nov_demo0001",
+      "title": "第 2 章 雨夜书店",
+      "settings": {
+        "fontSize": 17,
+        "lineHeight": 1.9,
+        "fontFamily": "serif"
+      },
+      "blocks": [
+        {
+          "id": "b1",
+          "type": "p",
+          "align": "left",
+          "html": "雨从傍晚一直下到打烊。林雾把最后一箱旧书搬上阁楼时，在夹层里摸到了一只冰凉的木匣。"
+        },
+        {
+          "id": "b2",
+          "type": "p",
+          "align": "left",
+          "html": "匣子没有锁，边缘却刻着半圈看不懂的星图。她擦掉灰尘，听见楼下门铃轻轻响了一声。"
+        }
+      ]
+    },
+    "nov_demo0002": {
+      "format": "towrite.novel/v1",
+      "id": "nov_demo0002",
+      "title": "第 7 章 缺页的地图",
+      "settings": {
+        "fontSize": 17,
+        "lineHeight": 1.9,
+        "fontFamily": "serif"
+      },
+      "blocks": [
+        {
+          "id": "b1",
+          "type": "p",
+          "align": "left",
+          "html": "白榆把残页摊在柜台上。纸边已经发脆，缺掉的那一角恰好是钟楼的位置。"
+        },
+        {
+          "id": "b2",
+          "type": "p",
+          "align": "left",
+          "html": "林雾没有立刻去碰它。她先看了一眼沈砚，又低头确认自己手里那张旧图。"
+        }
+      ]
+    }
+  },
+  "sampleEntries": [
+    {
+      "id": "ch-2",
+      "values": {
+        "title": "第 2 章 雨夜书店",
+        "volume": "第一卷",
+        "manuscript": {
+          "novelId": "nov_demo0001",
+          "title": "第 2 章 雨夜书店",
+          "words": 62
+        }
+      }
+    },
+    {
+      "id": "ch-7",
+      "values": {
+        "title": "第 7 章 缺页的地图",
+        "volume": "第二卷",
+        "manuscript": {
+          "novelId": "nov_demo0002",
+          "title": "第 7 章 缺页的地图",
+          "words": 33
+        }
+      }
+    }
+  ],
+  "titleAlign": "left"
+}

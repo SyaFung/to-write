@@ -1,0 +1,208 @@
+{
+  "format": "towrite.tab/v1",
+  "version": 1,
+  "id": "world-building",
+  "name": "世界观",
+  "icon": "globe",
+  "color": "#547386",
+  "kind": "collection",
+  "description": "整理地点、组织、规则与历史。",
+  "entryLabel": "条目",
+  "titleField": "name",
+  "coverField": "cover",
+  "subtitleFields": [
+    "type"
+  ],
+  "sections": [
+    {
+      "id": "overview",
+      "title": "概况",
+      "fields": [
+        "name",
+        "cover",
+        "type",
+        "climate",
+        "resources"
+      ]
+    },
+    {
+      "id": "detail",
+      "title": "详细设定",
+      "fields": [
+        "geography",
+        "history",
+        "taboos",
+        "images"
+      ]
+    },
+    {
+      "id": "links",
+      "title": "关联",
+      "fields": [
+        "related_characters"
+      ]
+    }
+  ],
+  "fields": [
+    {
+      "id": "name",
+      "label": "名称",
+      "type": "title",
+      "required": true,
+      "span": 1,
+      "placeholder": "地点、组织或规则的名称"
+    },
+    {
+      "id": "cover",
+      "label": "展示图",
+      "type": "display",
+      "span": 1,
+      "aspect": "4:3"
+    },
+    {
+      "id": "type",
+      "label": "类型",
+      "type": "group",
+      "hideInView": true,
+      "options": [
+        "国家",
+        "城市",
+        "地点",
+        "组织",
+        "规则",
+        "其他"
+      ],
+      "showInGalleryNote": true
+    },
+    {
+      "id": "climate",
+      "label": "气候",
+      "type": "text",
+      "placeholder": "常年多雨、冬季漫长……",
+      "showInGalleryNote": true
+    },
+    {
+      "id": "resources",
+      "label": "资源",
+      "type": "multiselect",
+      "suggestions": [
+        "木材",
+        "矿藏",
+        "水源",
+        "粮食",
+        "香料",
+        "旧书",
+        "钟表",
+        "草药"
+      ]
+    },
+    {
+      "id": "geography",
+      "label": "地理",
+      "type": "longtext",
+      "span": 2,
+      "placeholder": "位置、地貌、交通与标志性建筑"
+    },
+    {
+      "id": "history",
+      "label": "历史",
+      "type": "richtext",
+      "span": 2
+    },
+    {
+      "id": "taboos",
+      "label": "禁忌",
+      "type": "repeater",
+      "span": 2,
+      "subfields": [
+        {
+          "id": "rule",
+          "label": "禁忌",
+          "type": "text"
+        },
+        {
+          "id": "reason",
+          "label": "原因",
+          "type": "longtext"
+        }
+      ]
+    },
+    {
+      "id": "images",
+      "label": "图像",
+      "type": "gallery",
+      "span": 2
+    },
+    {
+      "id": "related_characters",
+      "label": "相关人物",
+      "type": "relation",
+      "span": 2,
+      "target": "oc-archive",
+      "multiple": true
+    }
+  ],
+  "views": [
+    {
+      "id": "gallery",
+      "type": "gallery",
+      "name": "画廊",
+      "coverField": "cover",
+      "titleField": "name",
+      "subtitleFields": [],
+      "cardFields": [],
+      "aspect": "4:3",
+      "columns": "auto"
+    },
+    {
+      "id": "board",
+      "type": "board",
+      "name": "组",
+      "groupBy": "type",
+      "cardFields": [
+        "resources"
+      ]
+    }
+  ],
+  "defaultView": "gallery",
+  "sampleEntries": [
+    {
+      "id": "loc-wujin",
+      "values": {
+        "name": "雾津镇",
+        "type": "城市",
+        "climate": "秋冬多雾，常年潮湿。",
+        "resources": [
+          "旧书",
+          "钟表",
+          "草药",
+          "水源"
+        ],
+        "geography": "坐落在两座山之间的河口，主街沿河而建，石板路常年泛着水光。镇中心有一座废弃的钟楼。",
+        "history": [
+          {
+            "type": "p",
+            "html": "最早只是渡口旁的一排书铺，后来因为修表手艺和旧书交易逐渐成镇。"
+          }
+        ],
+        "taboos": [
+          {
+            "rule": "入夜后不要敲钟楼的门",
+            "reason": "镇上的老人说，钟声会引来不该回来的东西。"
+          }
+        ],
+        "related_characters": [
+          {
+            "entryId": "oc-linwu",
+            "label": "在镇上经营旧书店"
+          },
+          {
+            "entryId": "oc-shenyan",
+            "label": "钟表铺匠人"
+          }
+        ]
+      }
+    }
+  ],
+  "titleAlign": "left"
+}
