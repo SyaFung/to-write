@@ -1,0 +1,272 @@
+{
+  "format": "towrite.tab/v1",
+  "version": 1,
+  "id": "oc-archive",
+  "name": "OC 档案",
+  "icon": "user",
+  "color": "#7C8F6B",
+  "kind": "collection",
+  "description": "记录角色的外貌、性格、经历与人际关系。",
+  "entryLabel": "人物",
+  "titleField": "name",
+  "coverField": "avatar",
+  "subtitleFields": [
+    "identity",
+    "age"
+  ],
+  "sections": [
+    {
+      "id": "basic",
+      "title": "基本信息",
+      "fields": [
+        "name",
+        "alias",
+        "avatar",
+        "gender",
+        "age",
+        "birthday",
+        "identity"
+      ]
+    },
+    {
+      "id": "inner",
+      "title": "性格与喜好",
+      "fields": [
+        "personality",
+        "hobbies",
+        "fears",
+        "goals"
+      ]
+    },
+    {
+      "id": "story",
+      "title": "经历与关系",
+      "fields": [
+        "background",
+        "relations",
+        "chapters"
+      ]
+    }
+  ],
+  "fields": [
+    {
+      "id": "name",
+      "label": "姓名",
+      "type": "title",
+      "preset": "name",
+      "required": true,
+      "span": 1,
+      "placeholder": "角色的常用称呼"
+    },
+    {
+      "id": "alias",
+      "label": "别名",
+      "type": "multiselect",
+      "span": 1,
+      "suggestions": [
+        "昵称",
+        "代号",
+        "曾用名"
+      ]
+    },
+    {
+      "id": "avatar",
+      "label": "头像",
+      "type": "display",
+      "preset": "avatar",
+      "span": 1,
+      "aspect": "3:4"
+    },
+    {
+      "id": "gender",
+      "label": "性别",
+      "type": "select",
+      "span": 1,
+      "options": [
+        "女",
+        "男",
+        "非二元",
+        "其他"
+      ]
+    },
+    {
+      "id": "age",
+      "label": "年龄",
+      "type": "number",
+      "span": 1,
+      "unit": "岁",
+      "min": 0,
+      "max": 9999,
+      "showInGalleryNote": true
+    },
+    {
+      "id": "birthday",
+      "label": "生日",
+      "type": "date",
+      "span": 1,
+      "precision": "day"
+    },
+    {
+      "id": "identity",
+      "label": "身份",
+      "type": "text",
+      "span": 1,
+      "placeholder": "职业、头衔或社会角色",
+      "showInGalleryNote": true
+    },
+    {
+      "id": "personality",
+      "label": "性格",
+      "type": "longtext",
+      "span": 2,
+      "placeholder": "用几句话描述脾气、习惯与矛盾点"
+    },
+    {
+      "id": "hobbies",
+      "label": "爱好",
+      "type": "multiselect",
+      "preset": "hobby",
+      "span": 2
+    },
+    {
+      "id": "fears",
+      "label": "恐惧",
+      "type": "longtext",
+      "span": 1
+    },
+    {
+      "id": "goals",
+      "label": "目标",
+      "type": "longtext",
+      "span": 1
+    },
+    {
+      "id": "background",
+      "label": "背景故事",
+      "type": "longtext",
+      "span": 2
+    },
+    {
+      "id": "relations",
+      "label": "人际关系",
+      "type": "relation",
+      "span": 2,
+      "target": "oc-archive",
+      "multiple": true,
+      "labeled": true,
+      "placeholder": "选择人物，并写一句关系"
+    },
+    {
+      "id": "chapters",
+      "label": "出场章节",
+      "type": "relation",
+      "span": 2,
+      "target": "novel-chapters",
+      "multiple": true,
+      "backlink": true
+    }
+  ],
+  "views": [
+    {
+      "id": "gallery",
+      "type": "gallery",
+      "name": "画廊",
+      "coverField": "avatar",
+      "titleField": "name",
+      "subtitleFields": [],
+      "cardFields": [],
+      "aspect": "3:4",
+      "columns": "auto"
+    }
+  ],
+  "defaultView": "gallery",
+  "presets": {
+    "hobby": {
+      "label": "爱好",
+      "type": "multiselect",
+      "suggestions": [
+        "阅读",
+        "写作",
+        "绘画",
+        "音乐",
+        "旅行",
+        "摄影",
+        "游戏",
+        "运动",
+        "烹饪",
+        "手作",
+        "观星",
+        "收藏"
+      ],
+      "placeholder": "输入后回车，可创建新标签",
+      "max": 12
+    }
+  },
+  "sampleEntries": [
+    {
+      "id": "oc-linwu",
+      "favorite": true,
+      "values": {
+        "name": "林雾",
+        "alias": [
+          "雾老板"
+        ],
+        "gender": "女",
+        "age": 27,
+        "identity": "旧书修复师",
+        "personality": "表面温和，遇到跟旧物有关的事会异常固执。",
+        "hobbies": [
+          "观星",
+          "旧书修复",
+          "手冲咖啡"
+        ],
+        "fears": "再也找不回旧物原本的主人。",
+        "goals": "补齐那张缺页的地图。",
+        "background": "在小镇经营一间旧书店，能凭纸张的气味判断年代。十二岁那年，她在阁楼里找到一只没有署名的木匣，从此开始收集所有被丢弃的旧物。",
+        "relations": [
+          {
+            "entryId": "oc-shenyan",
+            "label": "旧识 · 互相试探 · 常来修表"
+          }
+        ]
+      }
+    },
+    {
+      "id": "oc-shenyan",
+      "values": {
+        "name": "沈砚",
+        "gender": "男",
+        "age": 31,
+        "identity": "钟表匠",
+        "personality": "话少，守时，对精确的东西有耐心。",
+        "hobbies": [
+          "机械",
+          "黑咖啡"
+        ],
+        "background": "在雾津镇开了一间钟表铺，很少提起自己的过去。",
+        "relations": [
+          {
+            "entryId": "oc-linwu",
+            "label": "旧识 · 互相试探"
+          }
+        ]
+      }
+    },
+    {
+      "id": "oc-baiyu",
+      "values": {
+        "name": "白榆",
+        "gender": "女",
+        "age": 24,
+        "identity": "游方医师",
+        "personality": "直率，好奇心重，走到哪问到哪。",
+        "hobbies": [
+          "草药",
+          "旅行"
+        ],
+        "background": "跟着师父走遍周边城镇，最近才在雾津镇落脚。"
+      }
+    }
+  ],
+  "titleAlign": "left"
+}

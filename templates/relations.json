@@ -1,0 +1,113 @@
+{
+  "format": "towrite.tab/v1",
+  "version": 1,
+  "id": "relationship-notes",
+  "name": "人物关系",
+  "icon": "graph",
+  "color": "#8A6F9E",
+  "kind": "collection",
+  "description": "用关联字段把人物、势力与事件串起来。",
+  "entryLabel": "关系",
+  "titleField": "summary",
+  "coverField": null,
+  "subtitleFields": [
+    "stage"
+  ],
+  "sections": [
+    {
+      "id": "main",
+      "title": "关系",
+      "fields": [
+        "summary",
+        "from",
+        "to",
+        "stage",
+        "note"
+      ]
+    }
+  ],
+  "fields": [
+    {
+      "id": "summary",
+      "label": "关系概括",
+      "type": "title",
+      "required": true,
+      "span": 2,
+      "placeholder": "例如：旧识，互相试探"
+    },
+    {
+      "id": "from",
+      "label": "人物 A",
+      "type": "relation",
+      "target": "oc-archive",
+      "multiple": false,
+      "span": 1
+    },
+    {
+      "id": "to",
+      "label": "人物 B",
+      "type": "relation",
+      "target": "oc-archive",
+      "multiple": false,
+      "span": 1
+    },
+    {
+      "id": "stage",
+      "label": "阶段",
+      "type": "select",
+      "options": [
+        "初识",
+        "熟悉",
+        "信任",
+        "冲突",
+        "决裂"
+      ],
+      "default": "初识",
+      "showInGalleryNote": true
+    },
+    {
+      "id": "note",
+      "label": "说明",
+      "type": "longtext",
+      "span": 2,
+      "placeholder": "他们之间发生过什么，现在卡在哪里",
+      "showInGalleryNote": true
+    }
+  ],
+  "views": [
+    {
+      "id": "board",
+      "type": "board",
+      "name": "组",
+      "groupBy": "stage",
+      "cardFields": [
+        "from",
+        "to"
+      ]
+    }
+  ],
+  "defaultView": "board",
+  "sampleEntries": [
+    {
+      "id": "rel-lin-shen",
+      "values": {
+        "summary": "旧识，互相试探",
+        "from": [
+          {
+            "entryId": "oc-linwu",
+            "label": "林雾"
+          }
+        ],
+        "to": [
+          {
+            "entryId": "oc-shenyan",
+            "label": "沈砚"
+          }
+        ],
+        "stage": "熟悉",
+        "note": "沈砚常来书店修表，两人都不先提旧事。"
+      }
+    }
+  ],
+  "titleAlign": "left"
+}
