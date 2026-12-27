@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { padding: 8px 10px; font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; color: #24211d; background: transparent; }
+  .moods { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { border: 1px solid #e2dbce; background: #fffdf9; color: #4b453b; border-radius: 999px; padding: 5px 12px; font-size: 12.5px; cursor: pointer; }
+  button:hover { border-color: #b55239; }
+  button.active { background: #f3e1da; border-color: #b55239; color: #9f4530; font-weight: 700; }
+  .note { margin-top: 9px; font-size: 12px; line-height: 1.65; color: #7b7469; min-height: 20px; }
+  body.view button { cursor: default; }
+  body.view button:not(.active) { opacity: .45; }
+</style>
+</head>
+<body>
+<div class="moods" id="moods"></div>
+<div class="note" id="note">读取中…</div>
+<script>
+  const MOODS = ["低落", "平静", "开心", "兴奋", "疲惫"];
+  let current = null;
+  let busy = false;
+  const moodsEl = document.getElementById("moods");
+  const noteEl = document.getElementById("note");
+  if (window.twField && window.twField.mode === "view") document.body.classList.add("view");
+
+  function paint() {
+    moodsEl.innerHTML = "";
+    for (const m of MOODS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = m;
+      if (current && current.mood === m) b.classList.add("active");
+      b.addEventListener("click", () => {
+        if (!window.twField || window.twField.mode === "view") return;
+        current = { mood: m };
+        window.twField.setValue(current);
+        paint();
+        describe(m);
+      });
+      moodsEl.appendChild(b);
+    }
+  }
+
+  async function describe(mood) {
+    noteEl.textContent = "生成中…";
+    try {
+      const res = await window.twField.python.call("describe", { value: current, mood });
+      noteEl.textContent = (res && res.text) || "";
+    } catch (e) {
+      noteEl.textContent = "Python 调用失败：" + (e.message || e);
+    }
+  }
+
+  window.twField.onValue((v) => {
+    current = v && typeof v === "object" ? v : (v ? { mood: String(v) } : null);
+    paint();
+    if (current && current.mood) describe(current.mood);
+    else noteEl.textContent = "还没有选择心情。";
+  });
+</script>
+</body>
+</html>

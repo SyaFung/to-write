@@ -1,0 +1,111 @@
+{
+  "format": "towrite.tab/v1",
+  "version": 1,
+  "id": "relationship-map",
+  "name": "人物关系图",
+  "icon": "graph",
+  "color": "#547386",
+  "kind": "graph",
+  "description": "用内置关系图选项卡查看人物之间的关联，支持滚轮缩放与左键拖动。",
+  "entryLabel": "人物",
+  "titleField": "title",
+  "coverField": "display",
+  "subtitleFields": [],
+  "sections": [
+    {
+      "id": "basic",
+      "title": "人物信息",
+      "fields": [
+        "title",
+        "display"
+      ]
+    },
+    {
+      "id": "links",
+      "title": "关系",
+      "fields": [
+        "relations"
+      ]
+    }
+  ],
+  "fields": [
+    {
+      "id": "title",
+      "label": "姓名",
+      "type": "title",
+      "required": true,
+      "span": 1,
+      "placeholder": "人物姓名"
+    },
+    {
+      "id": "display",
+      "label": "展示图",
+      "type": "display",
+      "span": 1,
+      "aspect": "3:4"
+    },
+    {
+      "id": "relations",
+      "label": "人际关系",
+      "type": "relation",
+      "span": 2,
+      "target": "relationship-map",
+      "multiple": true,
+      "labeled": true,
+      "placeholder": "选择人物，并写一句关系"
+    }
+  ],
+  "views": [
+    {
+      "id": "gallery",
+      "type": "gallery",
+      "name": "画廊",
+      "coverField": "display",
+      "titleField": "title",
+      "subtitleFields": [],
+      "cardFields": [],
+      "aspect": "3:4",
+      "columns": "auto"
+    }
+  ],
+  "defaultView": "gallery",
+  "sampleEntries": [
+    {
+      "id": "map-linwu",
+      "values": {
+        "title": "林雾",
+        "relations": [
+          {
+            "entryId": "map-shenyan",
+            "label": "旧识 · 互相试探"
+          }
+        ]
+      }
+    },
+    {
+      "id": "map-shenyan",
+      "values": {
+        "title": "沈砚",
+        "relations": [
+          {
+            "entryId": "map-linwu",
+            "label": "旧识 · 互相试探"
+          }
+        ]
+      }
+    },
+    {
+      "id": "map-baiyu",
+      "values": {
+        "title": "白榆",
+        "relations": [
+          {
+            "entryId": "map-linwu",
+            "label": "初到雾津镇"
+          }
+        ]
+      }
+    }
+  ],
+  "titleAlign": "left"
+}
