@@ -509,7 +509,8 @@ class Handler(BaseHTTPRequestHandler):
                 "app": {"name": "To Write", "version": APP_VERSION},
                 "workspace": {
                     "name": meta.get("name", "我的工作区"), "theme": meta.get("theme", "light"),
-                    "tabOrder": meta.get("tabOrder", []), "hiddenTabs": meta.get("hiddenTabs", []),
+                    "tabOrder": meta.get("tabOrder", []), "sidebarTree": meta.get("sidebarTree", []),
+                    "hiddenTabs": meta.get("hiddenTabs", []),
                     "uiPrefs": meta.get("uiPrefs", {}), "lastTabId": meta.get("lastTabId"),
                 },
                 "tabs": tabs,

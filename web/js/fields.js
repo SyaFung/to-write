@@ -397,7 +397,7 @@ export function renderFieldView(field, value, opts = {}) {
     return block;
   }
   switch (field.type) {
-    case "title": case "text": case "select": case "date":
+    case "title": case "text": case "select": case "group": case "date":
       node.append(h("div", { class: "view-text", text: value ?? "" }));
       break;
     case "longtext":
@@ -699,8 +699,8 @@ export function renderFieldEditor(field, value, opts = {}) {
       control = bar;
       break;
     }
-    /* ---- select / multiselect ---- */
-    case "select": {
+    /* ---- select / group / multiselect ---- */
+    case "select": case "group": {
       const optsList = Array.isArray(field.options) ? field.options : [];
       const sel = h("select", { disabled: readonly, on: { change: (e) => commit(e.target.value) } },
         h("option", { value: "" }, field.placeholder || "未选择"),

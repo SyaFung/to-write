@@ -63,9 +63,23 @@ function galleryNoteLines(tab, entry) {
   return out;
 }
 
+const boardCollapsed = new Map();
+function boardCollapseKey(tabId, viewId, groupKey) { return `${tabId}::${viewId || "board"}::${groupKey}`; }
+
 /* ------------------------------------------------------------------ quick actions */
+async function quickDuplicate(tab, entry) {
+  try {
+    const payload = { values: JSON.parse(JSON.stringify(entry.values || {})), favorite: false };
+    if (tab.kind === "free" && entry.form) payload.form = JSON.parse(JSON.stringify(entry.form));
+    await api.createEntry(tab.id, payload);
+    await reloadTab(tab.id);
+    toast("已复制条目");
+  } catch (e) { toast(e.message || "复制失败", "error"); }
+}
+
 function quickActions(tab, entry) {
   const wrap = h("span", { class: "quick-actions" },
+    h("button", { class: "qa-btn", type: "button", title: "复制条目", "aria-label": "复制条目", on: { click: (e) => { e.stopPropagation(); e.preventDefault(); quickDuplicate(tab, entry); } } }, ic("copy", 14)),
     h("button", { class: "qa-btn", type: "button", title: "重命名", "aria-label": "重命名", on: { click: (e) => { e.stopPropagation(); e.preventDefault(); quickRename(tab, entry); } } }, ic("edit", 14)),
     h("button", { class: "qa-btn danger", type: "button", title: "删除", "aria-label": "删除", on: { click: (e) => { e.stopPropagation(); e.preventDefault(); quickDelete(tab, entry); } } }, ic("trash", 14)));
   wrap.addEventListener("click", (e) => e.stopPropagation());
@@ -143,15 +157,10 @@ function emitOrderChanged() {
   const contentTop = content ? content.scrollTop : 0;
   const board = document.querySelector(".board-v");
   const boardTop = board ? board.scrollTop : 0;
-  const groupScroll = new Map([...document.querySelectorAll(".board-v .group-row")].map((r) => [r.dataset.group, r.querySelector(".group-members")?.scrollLeft || 0]));
   emit("filter-changed");
   if (content) content.scrollTop = contentTop;
   const nextBoard = document.querySelector(".board-v");
   if (nextBoard) nextBoard.scrollTop = boardTop;
-  document.querySelectorAll(".board-v .group-row").forEach((r) => {
-    const m = r.querySelector(".group-members");
-    if (m && groupScroll.has(r.dataset.group)) m.scrollLeft = groupScroll.get(r.dataset.group);
-  });
 }
 
 function applyOrder(tab, nextOrder) {
@@ -312,16 +321,8 @@ async function addBoardGroup(tab, field, currentOptions) {
   if (!v) { toast("分组名称不能为空", "error"); return; }
   if (currentOptions.includes(v)) { toast("这个分组已经存在"); return; }
   try {
-    const def = JSON.parse(JSON.stringify(tab));
-    delete def._entryCount;
-    const find = (list) => {
-      for (const x of list || []) {
-        if (x.id === field.id) return x;
-        if (x.type === "box") { const hit = find(x.fields || []); if (hit) return hit; }
-      }
-      return null;
-    };
-    const f = find(def.fields);
+    const def = cloneTabDef(tab);
+    const f = findFieldInDef(def.fields, field.id);
     if (!f) return;
     f.options = [...(f.options || []), v];
     await api.updateTab(tab.id, def);
@@ -330,13 +331,97 @@ async function addBoardGroup(tab, field, currentOptions) {
   } catch (e) { toast(e.message || "添加失败", "error"); }
 }
 
+function cloneTabDef(tab) {
+  const def = JSON.parse(JSON.stringify(tab));
+  delete def._entryCount;
+  return def;
+}
+
+function findFieldInDef(fields, fid) {
+  for (const f of fields || []) {
+    if (!f) continue;
+    if (f.id === fid) return f;
+    if (f.type === "box") {
+      const hit = findFieldInDef(f.fields || [], fid);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+async function patchGroupEntries(tab, fieldId, oldValue, newValue) {
+  const affected = (getEntries(tab.id) || []).filter((e) => (e.values?.[fieldId] ?? "") === oldValue);
+  for (const e of affected) {
+    await api.patchEntry(tab.id, e.id, { values: { [fieldId]: newValue } });
+  }
+}
+
+async function renameBoardGroup(tab, field, group, view) {
+  if (!group || group.key === "__none__") return;
+  const name = await promptDialog({ title: "重命名分组", label: "分组名称", value: group.label, confirmText: "保存" });
+  if (name === null) return;
+  const v = name.trim();
+  if (!v) { toast("分组名称不能为空", "error"); return; }
+  if (v === group.label) return;
+  const options = Array.isArray(field.options) ? field.options : [];
+  if (options.some((o) => o !== group.label && o === v)) { toast("这个分组已经存在", "error"); return; }
+  try {
+    const def = cloneTabDef(tab);
+    const f = findFieldInDef(def.fields, field.id);
+    if (!f) return;
+    f.options = (Array.isArray(f.options) ? f.options : []).map((o) => (o === group.label ? v : o));
+    await api.updateTab(tab.id, def);
+    await patchGroupEntries(tab, field.id, group.label, v);
+    const viewKey = view?.id || "board";
+    const oldKey = boardCollapseKey(tab.id, viewKey, group.label);
+    if (boardCollapsed.has(oldKey)) {
+      boardCollapsed.set(boardCollapseKey(tab.id, viewKey, v), boardCollapsed.get(oldKey));
+      boardCollapsed.delete(oldKey);
+    }
+    await refreshBootstrap();
+    await reloadTab(tab.id);
+    toast("已重命名分组");
+  } catch (e) { toast(e.message || "重命名失败", "error"); }
+}
+
+async function deleteBoardGroup(tab, field, group, view) {
+  if (!group || group.key === "__none__") return;
+  const count = group.items?.length || 0;
+  const ok = await confirmDialog({
+    title: `删除分组“${group.label}”？`,
+    message: `${count ? `组内 ${count} 个条目会变为未分组；` : ""}该选项会从“${field.label || field.id}”中移除。`,
+    confirmText: "删除分组", cancelText: "取消", danger: true,
+  });
+  if (!ok) return;
+  try {
+    const def = cloneTabDef(tab);
+    const f = findFieldInDef(def.fields, field.id);
+    if (!f) return;
+    f.options = (Array.isArray(f.options) ? f.options : []).filter((o) => o !== group.label);
+    await api.updateTab(tab.id, def);
+    await patchGroupEntries(tab, field.id, group.label, null);
+    boardCollapsed.delete(boardCollapseKey(tab.id, view?.id || "board", group.label));
+    await refreshBootstrap();
+    await reloadTab(tab.id);
+    toast("已删除分组");
+  } catch (e) { toast(e.message || "删除失败", "error"); }
+}
+
+function toggleBoardGroupCollapsed(tabId, viewId, groupKey) {
+  const key = boardCollapseKey(tabId, viewId, groupKey);
+  if (boardCollapsed.has(key)) boardCollapsed.delete(key);
+  else boardCollapsed.set(key, true);
+  emit("filter-changed");
+}
+
 function renderBoard(tab, entries, view) {
   const gb = view.groupBy;
   const gf = gb ? fieldById(tab, gb) : null;
-  if (!gf || gf.type !== "select") {
-    return h("div", { class: "empty-state" }, ic("board", 28), h("h3", { text: "组需要一个单选字段" }),
-      h("p", { text: "在选项卡编辑器里添加一个“单选”字段，并把它的选项当作分组名称；再在视图配置里设为组的分组依据。" }));
+  if (!gf || gf.type !== "group") {
+    return h("div", { class: "empty-state" }, ic("board", 28), h("h3", { text: "组需要一个分组" }),
+      h("p", { text: "请在选项卡编辑器中添加“分组”字段。" }));
   }
+  const viewKey = view.id || "board";
   const options = Array.isArray(gf.options) ? [...gf.options] : [];
   const groups = options.map((o) => ({ key: o, label: o, items: [] }));
   const other = { key: "__none__", label: "未分组", items: [] };
@@ -349,7 +434,6 @@ function renderBoard(tab, entries, view) {
 
   const board = h("div", { class: "board-v" });
   const bar = h("div", { class: "board-toolbar" },
-    h("span", { class: "faint small", text: "拖动卡片可调整顺序或移动到其他分组；组成员横向排列，分组纵向排列。" }),
     h("button", { class: "btn small", on: { click: () => addBoardGroup(tab, gf, options) } }, ic("plus", 14), "添加分组"));
   board.appendChild(bar);
 
@@ -357,7 +441,7 @@ function renderBoard(tab, entries, view) {
   const allById = new Map(entries.map((e) => [e.id, e]));
   const clearDropMarks = () => {
     board.querySelectorAll(".drop-before, .drop-after").forEach((x) => x.classList.remove("drop-before", "drop-after"));
-    board.querySelectorAll(".group-row.drag-over").forEach((x) => x.classList.remove("drag-over"));
+    board.querySelectorAll(".group-box.drag-over").forEach((x) => x.classList.remove("drag-over"));
   };
   const groupAllowsDrop = (groupKey, dragId) => {
     if (!groupKey || groupKey === "__none__") {
@@ -370,6 +454,9 @@ function renderBoard(tab, entries, view) {
     const all = getEntries(tab.id);
     const dragEntry = all.find((e) => e.id === dragId);
     if (!dragEntry) return;
+    if (targetGroupKey && targetGroupKey !== "__none__") {
+      boardCollapsed.delete(boardCollapseKey(tab.id, viewKey, targetGroupKey));
+    }
     const ui = tabUi(tab.id);
     const prevOrder = Array.isArray(ui.order) ? [...ui.order] : [];
     const prevSort = ui.sort;
@@ -407,11 +494,12 @@ function renderBoard(tab, entries, view) {
   };
 
   for (const g of groups) {
-    const members = h("div", { class: "group-members" });
+    const collapsed = boardCollapsed.get(boardCollapseKey(tab.id, viewKey, g.key)) === true;
+    const list = h("div", { class: "group-entry-list", hidden: collapsed });
     for (const entry of g.items) {
       const title = externalTitle(tab, entry);
       const sub = subtitleOf(tab, entry, view.cardFields?.length ? view.cardFields : tab.subtitleFields);
-      const card = h("div", { class: "bcard group-card", tabindex: "0",
+      const row = h("div", { class: "group-entry", tabindex: "0", dataset: { entryId: entry.id },
         on: {
           click: () => {
             if (Date.now() < dragState.suppressUntil) return;
@@ -419,17 +507,18 @@ function renderBoard(tab, entries, view) {
           },
           keydown: (e) => { if (e.key === "Enter") emit("open-entry", { tabId: tab.id, entryId: entry.id }); },
         } },
-        quickActions(tab, entry),
-        h("div", { class: "bt", text: title }),
-        sub ? h("div", { class: "bs", text: sub }) : null);
-      card.setAttribute("draggable", "true");
-      const cardAllowed = (dragId) => groupAllowsDrop(g.key, dragId);
-      const placeOnCard = (e) => {
-        const r = card.getBoundingClientRect();
-        return e.clientX > r.left + r.width / 2 ? "after" : "before";
+        h("div", { class: "ge-main" },
+          h("div", { class: "ge-title", text: title }),
+          sub ? h("div", { class: "ge-sub", text: sub }) : null),
+        quickActions(tab, entry));
+      row.setAttribute("draggable", "true");
+      const rowAllowed = (dragId) => groupAllowsDrop(g.key, dragId);
+      const placeOnRow = (e) => {
+        const r = row.getBoundingClientRect();
+        return e.clientY > r.top + r.height / 2 ? "after" : "before";
       };
-      card.addEventListener("pointerdown", (e) => { dragState.blocked = isInteractiveTarget(e.target); });
-      card.addEventListener("dragstart", (e) => {
+      row.addEventListener("pointerdown", (e) => { dragState.blocked = isInteractiveTarget(e.target); });
+      row.addEventListener("dragstart", (e) => {
         if (dragState.blocked) { e.preventDefault(); return; }
         dragState.id = entry.id;
         dragState.suppressUntil = Date.now() + 300;
@@ -437,59 +526,80 @@ function renderBoard(tab, entries, view) {
           e.dataTransfer.setData("text/entry-id", entry.id);
           e.dataTransfer.effectAllowed = "move";
         } catch (_) {}
-        card.classList.add("dragging");
+        row.classList.add("dragging");
       });
-      card.addEventListener("dragend", () => {
-        card.classList.remove("dragging", "drop-before", "drop-after");
+      row.addEventListener("dragend", () => {
+        row.classList.remove("dragging", "drop-before", "drop-after");
         if (dragState.id === entry.id) dragState.id = null;
         clearDropMarks();
         dragState.suppressUntil = Date.now() + 120;
       });
-      card.addEventListener("dragover", (e) => {
+      row.addEventListener("dragover", (e) => {
         if (!dragState.id) return;
-        if (dragState.id === entry.id || !cardAllowed(dragState.id)) { e.stopPropagation(); return; }
+        if (dragState.id === entry.id || !rowAllowed(dragState.id)) { e.stopPropagation(); return; }
         e.preventDefault();
         e.stopPropagation();
-        const place = placeOnCard(e);
-        board.querySelectorAll(".drop-before, .drop-after").forEach((x) => { if (x !== card) x.classList.remove("drop-before", "drop-after"); });
-        const rowEl = card.closest(".group-row");
-        if (rowEl) rowEl.classList.remove("drag-over");
-        card.classList.toggle("drop-before", place === "before");
-        card.classList.toggle("drop-after", place === "after");
+        const place = placeOnRow(e);
+        board.querySelectorAll(".group-entry .drop-before, .group-entry .drop-after").forEach((x) => {
+          if (x !== row) x.classList.remove("drop-before", "drop-after");
+        });
+        board.querySelectorAll(".group-box.drag-over").forEach((x) => x.classList.remove("drag-over"));
+        row.classList.toggle("drop-before", place === "before");
+        row.classList.toggle("drop-after", place === "after");
         try { e.dataTransfer.dropEffect = "move"; } catch (_) {}
       });
-      card.addEventListener("dragleave", (e) => {
-        if (!card.contains(e.relatedTarget)) card.classList.remove("drop-before", "drop-after");
+      row.addEventListener("dragleave", (e) => {
+        if (!row.contains(e.relatedTarget)) row.classList.remove("drop-before", "drop-after");
       });
-      card.addEventListener("drop", (e) => {
+      row.addEventListener("drop", (e) => {
         if (!dragState.id) return;
-        if (dragState.id === entry.id || !cardAllowed(dragState.id)) { e.stopPropagation(); return; }
+        if (dragState.id === entry.id || !rowAllowed(dragState.id)) { e.stopPropagation(); return; }
         e.preventDefault();
         e.stopPropagation();
-        const place = placeOnCard(e);
+        const place = placeOnRow(e);
         const dragId = dragState.id;
         dragState.id = null;
         dragState.suppressUntil = Date.now() + 250;
-        card.classList.remove("drop-before", "drop-after", "dragging");
+        row.classList.remove("drop-before", "drop-after", "dragging");
         clearDropMarks();
         dropCard(dragId, g.key, entry.id, place);
       });
-      members.appendChild(card);
+      list.appendChild(row);
     }
-    if (!g.items.length) members.appendChild(h("div", { class: "group-empty", text: "拖动条目到这里" }));
-    const row = h("div", { class: "group-row", dataset: { group: g.key },
+    if (!g.items.length) list.appendChild(h("div", { class: "group-empty", text: "拖动条目到这里" }));
+    const toggleBtn = h("button", {
+      class: "gb-toggle", type: "button",
+      title: collapsed ? "展开分组" : "收起分组",
+      "aria-label": `${collapsed ? "展开分组" : "收起分组"}：${g.label}`,
+      "aria-expanded": collapsed ? "false" : "true",
+      on: { click: () => toggleBoardGroupCollapsed(tab.id, viewKey, g.key) },
+    }, ic("chevron-down", 15), h("span", { class: "gb-name", text: g.label }),
+      h("span", { class: "gb-count", text: `${g.items.length} 个` }));
+    const head = h("div", { class: "group-box-head" },
+      toggleBtn,
+      h("span", { class: "gb-spacer" }),
+      g.key !== "__none__" ? h("button", {
+        class: "gb-action", type: "button", title: "重命名分组", "aria-label": `重命名分组：${g.label}`,
+        on: { click: (e) => { e.stopPropagation(); renameBoardGroup(tab, gf, g, view); } },
+      }, ic("edit", 14)) : null,
+      g.key !== "__none__" ? h("button", {
+        class: "gb-action danger", type: "button", title: "删除分组", "aria-label": `删除分组：${g.label}`,
+        on: { click: (e) => { e.stopPropagation(); deleteBoardGroup(tab, gf, g, view); } },
+      }, ic("trash", 14)) : null);
+    const box = h("section", { class: "group-box" + (collapsed ? " collapsed" : ""), dataset: { group: g.key },
       on: {
         dragover: (e) => {
           if (!dragState.id || g.key === "__none__" || !groupAllowsDrop(g.key, dragState.id)) return;
           e.preventDefault();
-          row.classList.add("drag-over");
+          board.querySelectorAll(".group-entry .drop-before, .group-entry .drop-after").forEach((x) => x.classList.remove("drop-before", "drop-after"));
+          box.classList.add("drag-over");
           try { e.dataTransfer.dropEffect = "move"; } catch (_) {}
         },
-        dragleave: (e) => { if (!row.contains(e.relatedTarget)) row.classList.remove("drag-over"); },
+        dragleave: (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove("drag-over"); },
         drop: (e) => {
           if (!dragState.id || g.key === "__none__" || !groupAllowsDrop(g.key, dragState.id)) return;
           e.preventDefault();
-          row.classList.remove("drag-over");
+          box.classList.remove("drag-over");
           const dragId = dragState.id;
           dragState.id = null;
           dragState.suppressUntil = Date.now() + 250;
@@ -497,9 +607,9 @@ function renderBoard(tab, entries, view) {
           dropCard(dragId, g.key, null, "end");
         },
       } },
-      h("div", { class: "group-label" }, h("div", { class: "gl-name", text: g.label }), h("div", { class: "gl-count", text: `${g.items.length} 个` })),
-      members);
-    board.appendChild(row);
+      head,
+      list);
+    board.appendChild(box);
   }
   return board;
 }
@@ -712,6 +822,6 @@ if (typeof window !== "undefined") {
   window.ToWrite = Object.assign(window.ToWrite || {}, {
     registerView,
     registeredViewTypes,
-    version: "1.0.3",
+    version: "1.0.4",
   });
 }

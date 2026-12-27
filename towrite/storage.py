@@ -25,6 +25,7 @@ DEFAULT_META = {
     "name": "我的工作区",
     "theme": "light",
     "tabOrder": [],
+    "sidebarTree": [],
     "hiddenTabs": [],
     "extensions": {},
     "uiPrefs": {},
@@ -81,6 +82,8 @@ class Workspace:
             meta["uiPrefs"] = {}
         if not isinstance(meta.get("hiddenTemplates"), list):
             meta["hiddenTemplates"] = []
+        if not isinstance(meta.get("sidebarTree"), list):
+            meta["sidebarTree"] = []
         return meta
 
     def save_meta(self):
@@ -114,7 +117,7 @@ class Workspace:
                     self.secrets_path.unlink()
             except OSError:
                 pass
-            for key, default in (("tabOrder", []), ("hiddenTabs", []), ("extensions", {}),
+            for key, default in (("tabOrder", []), ("sidebarTree", []), ("hiddenTabs", []), ("extensions", {}),
                                  ("uiPrefs", {}), ("hiddenTemplates", [])):
                 self.meta[key] = copy.deepcopy(default)
             self.meta["lastTabId"] = None
@@ -189,6 +192,9 @@ class Workspace:
             order = self.meta.setdefault("tabOrder", [])
             if tid not in order:
                 order.append(tid)
+            tree = self.meta.get("sidebarTree")
+            if isinstance(tree, list) and tree:
+                tree.append({"type": "tab", "tabId": tid})
             self.save_meta()
         self.broadcast("tab.created", {"tabId": tid})
         return tab
@@ -275,6 +281,8 @@ class Workspace:
                 arr = self.meta.get(key, [])
                 if tab_id in arr:
                     self.meta[key] = [x for x in arr if x != tab_id]
+            if isinstance(self.meta.get("sidebarTree"), list) and self.meta["sidebarTree"]:
+                self.meta["sidebarTree"] = self._tree_remove_tab(self.meta["sidebarTree"], tab_id)
             self.meta.get("extensions", {}).pop(tab_id, None)
             self.meta.get("uiPrefs", {}).pop(tab_id, None)
             if self.meta.get("lastTabId") == tab_id:
@@ -994,10 +1002,92 @@ class Workspace:
         return self.get_public_ext_settings(tab)
 
     # ------------------------------------------------------------------ workspace
+    @staticmethod
+    def _tree_tab_order(tree: list) -> list[str]:
+        out: list[str] = []
+
+        def walk(nodes):
+            for n in nodes or []:
+                if not isinstance(n, dict):
+                    continue
+                if n.get("type") == "tab" and isinstance(n.get("tabId"), str):
+                    out.append(n["tabId"])
+                elif n.get("type") == "group":
+                    walk(n.get("children") or [])
+
+        walk(tree)
+        return out
+
+    @staticmethod
+    def _tree_remove_tab(nodes: list, tab_id: str) -> list:
+        out = []
+        for n in nodes or []:
+            if not isinstance(n, dict):
+                continue
+            if n.get("type") == "tab":
+                if n.get("tabId") != tab_id:
+                    out.append(n)
+            elif n.get("type") == "group":
+                n = dict(n)
+                n["children"] = Workspace._tree_remove_tab(n.get("children") or [], tab_id)
+                out.append(n)
+            else:
+                out.append(n)
+        return out
+
+    @staticmethod
+    def _sanitize_sidebar_tree(raw: list, tab_ids: list[str]) -> list:
+        valid_tabs = set(tab_ids)
+        seen_tabs: set[str] = set()
+        seen_groups: set[str] = set()
+        budget = [5000]
+
+        def norm_group_id(gid) -> str:
+            if isinstance(gid, str) and re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", gid) and gid not in seen_groups:
+                return gid
+            while True:
+                cand = new_id("grp-", 4)
+                if cand not in seen_groups:
+                    return cand
+
+        def walk(nodes, depth: int) -> list:
+            out = []
+            if not isinstance(nodes, list) or depth > 30:
+                return out
+            for node in nodes:
+                if budget[0] <= 0:
+                    break
+                if not isinstance(node, dict):
+                    continue
+                typ = node.get("type")
+                if typ == "tab":
+                    tid = node.get("tabId")
+                    if isinstance(tid, str) and tid in valid_tabs and tid not in seen_tabs:
+                        seen_tabs.add(tid)
+                        budget[0] -= 1
+                        out.append({"type": "tab", "tabId": tid})
+                elif typ == "group":
+                    gid = norm_group_id(node.get("id"))
+                    seen_groups.add(gid)
+                    name = str(node.get("name") or "未命名分组").strip()[:80] or "未命名分组"
+                    kids = node.get("children") if isinstance(node.get("children"), list) else []
+                    children = walk(kids, depth + 1)
+                    budget[0] -= 1
+                    out.append({"type": "group", "id": gid, "name": name,
+                                "collapsed": bool(node.get("collapsed", False)), "children": children})
+            return out
+
+        tree = walk(raw, 0)
+        for tid in tab_ids:
+            if tid not in seen_tabs:
+                seen_tabs.add(tid)
+                tree.append({"type": "tab", "tabId": tid})
+        return tree
+
     def update_workspace(self, patch: dict) -> dict:
         if not isinstance(patch, dict):
             raise schema.SchemaError("请求格式不正确。", "invalid")
-        sync_keys = {"name", "theme", "tabOrder", "hiddenTabs"}
+        sync_keys = {"name", "theme", "tabOrder", "sidebarTree", "hiddenTabs"}
         with self.lock:
             if "name" in patch:
                 name = str(patch["name"]).strip()
@@ -1012,6 +1102,11 @@ class Workspace:
                     if t["id"] not in order:
                         order.append(t["id"])
                 self.meta["tabOrder"] = order
+            if "sidebarTree" in patch and isinstance(patch["sidebarTree"], list):
+                tab_ids = [t["id"] for t in self.list_tabs()]
+                tree = self._sanitize_sidebar_tree(patch["sidebarTree"], tab_ids)
+                self.meta["sidebarTree"] = tree
+                self.meta["tabOrder"] = self._tree_tab_order(tree)
             if "hiddenTabs" in patch and isinstance(patch["hiddenTabs"], list):
                 self.meta["hiddenTabs"] = [str(x) for x in patch["hiddenTabs"]]
             if "uiPrefs" in patch and isinstance(patch["uiPrefs"], dict):

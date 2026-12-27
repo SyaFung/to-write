@@ -12,6 +12,7 @@ export const FIELD_TYPE_META = {
   rating: { label: "评分", desc: "星级或刻度", group: "basic", short: "★" },
   progress: { label: "进度", desc: "0–100 百分比", group: "basic", short: "%" },
   select: { label: "单选", desc: "固定选项选一个", group: "basic", short: "◉" },
+  group: { label: "分组", desc: "每行一个选项", group: "basic", short: "组" },
   multiselect: { label: "多选标签", desc: "多个标签，可新建", group: "basic", short: "◆" },
   date: { label: "日期", desc: "年月日", group: "basic", short: "日" },
   boolean: { label: "开关", desc: "是 / 否", group: "basic", short: "◐" },
@@ -31,7 +32,7 @@ export const FIELD_TYPE_META = {
   spacer: { label: "空白", desc: "不显示任何内容，只占据若干行空白空间，便于排版", group: "basic", short: "␣" },
 };
 
-export const BASIC_TYPES = ["title", "display", "text", "longtext", "richtext", "novel", "number", "rating", "progress", "select", "multiselect", "date", "boolean", "color", "link", "spacer"];
+export const BASIC_TYPES = ["title", "display", "group", "text", "longtext", "richtext", "novel", "number", "rating", "progress", "select", "multiselect", "date", "boolean", "color", "link", "spacer"];
 export const MEDIA_TYPES = ["image", "gallery", "file", "audio"];
 export const ADVANCED_TYPES = ["repeater", "table", "relation", "formula", "box", "section", "note"];
 export const ALL_TYPES = [...BASIC_TYPES, ...MEDIA_TYPES, ...ADVANCED_TYPES];
@@ -41,7 +42,7 @@ export const TAB_ICONS = ["layers", "user", "globe", "book", "graph", "star", "f
 
 export const FIELD_ICON = {
   title: "T", display: "图",
-  text: "Aa", longtext: "¶", richtext: "R", novel: "文", number: "#", rating: "★", progress: "%", select: "◉",
+  text: "Aa", longtext: "¶", richtext: "R", novel: "文", number: "#", rating: "★", progress: "%", select: "◉", group: "组",
   multiselect: "◆", date: "日", boolean: "◐", color: "●", link: "↗",
   image: "图", gallery: "册", file: "附", audio: "♪",
   repeater: "≡", table: "▦", relation: "→", formula: "ƒ", box: "▣", section: "§", note: "!", spacer: "␣",
@@ -145,7 +146,8 @@ export function newFieldOfType(type, id) {
     f.label = "CSS 盒"; f.span = 2; f.fields = [];
     f.layout = { columns: 2, gap: 16, padding: 16, background: "", border: true, radius: 12, showLabel: false };
   }
-  if (type === "select" || type === "multiselect") f.options = [];
+  if (type === "select" || type === "group" || type === "multiselect") f.options = [];
+  if (type === "group") f.hideInView = true;
   if (type === "multiselect") { f.suggestions = []; }
   if (type === "number") { f.unit = ""; }
   if (type === "rating") f.max = 5;

@@ -10,12 +10,17 @@ import { collectNovelClosePayload } from "./novel.js";
 import { renderExtensionTab, requestEnableExtension, disableExtension } from "./extension.js";
 import { undo as undoAction, redo as redoAction, canUndo, canRedo, clearUndo } from "./undo.js";
 import { TAB_COLORS } from "./presets.js";
+import {
+  tabRef, groupRef, normalizeSidebarTree, flattenTreeTabs, findGroup, canMoveNode, moveNode,
+  addGroupNode, removeGroupKeepChildren, renameGroupNode, countGroupTabs,
+} from "./sidebar_tree.js";
 
 let shell = null;
 let importInput = null;
 let sse = null;
 let reloadTimer = null;
 let exiting = false;
+const sidebarDrag = { ref: null, kind: null, blocked: false, suppressUntil: 0 };
 
 /* ------------------------------------------------------------------ init */
 function readToken() {
@@ -68,17 +73,20 @@ function buildShell() {
   }
   const tabList = h("div", { class: "tab-list" });
   const plus = h("button", { class: "add-tab-btn", title: "新建或载入选项卡", "aria-label": "新建或载入选项卡", on: { click: () => openPlusPanel() } }, ic("plus", 20));
-  if (!store.workspace) plus.style.display = "none";
+  const addGroupBtn = h("button", { class: "add-group-btn", type: "button", title: "新建选项卡组", "aria-label": "新建选项卡组", on: { click: () => createSidebarGroup(null) } }, ic("folder-plus", 18));
+  const addRow = h("div", { class: "sidebar-add-row" }, plus, addGroupBtn);
+  if (!store.workspace) addRow.style.display = "none";
   const statusDot = h("span", { class: "status-dot" });
   const statusText = h("span", { text: store.workspace ? "本地 · 已保存" : "未创建工作区" });
   const themeBtn = h("button", { class: "icon-btn theme-toggle", type: "button", title: "切换白昼模式 / 夜间模式", "aria-label": "切换白昼模式 / 夜间模式", on: { click: () => toggleTheme() } }, ic("moon", 17));
   const infoBtn = h("button", { class: "icon-btn side-action info-btn", type: "button", title: "应用信息", "aria-label": "应用信息", on: { click: () => openAboutModal() } }, ic("info", 17));
   const exitBtn = h("button", { class: "icon-btn side-action exit-btn", type: "button", title: "退出程序", "aria-label": "退出程序", on: { click: () => exitApp() } }, ic("power", 17));
   const sideActions = h("div", { class: "sidebar-actions" }, themeBtn, infoBtn, exitBtn);
+  const bottomLeft = h("div", { class: "sidebar-bottom-left" },
+    addRow, h("div", { class: "sidebar-status" }, statusDot, statusText));
   const sidebar = h("aside", { class: "sidebar" },
-    h("div", { class: "brand", text: "To Write" }), wsBtn, tabList, plus,
-    h("div", { class: "sidebar-bottom" },
-      h("div", { class: "sidebar-status" }, statusDot, statusText), sideActions));
+    h("div", { class: "brand", text: "To Write" }), wsBtn, tabList,
+    h("div", { class: "sidebar-bottom" }, bottomLeft, sideActions));
   const topbarSlot = h("div", { id: "topbar-slot" });
   const contentInner = h("div", { class: "content-inner", id: "content-inner" });
   const content = h("div", { class: "content", id: "content" }, contentInner);
@@ -93,7 +101,7 @@ function buildShell() {
   });
   document.body.appendChild(importInput);
 
-  shell = { wsName, wsBtn, tabList, plus, statusDot, statusText, themeBtn, exitBtn, infoBtn, topbarSlot, content, contentInner, searchInput: null, searchTimer: null };
+  shell = { wsName, wsBtn, tabList, plus, addGroupBtn, addRow, statusDot, statusText, themeBtn, exitBtn, infoBtn, topbarSlot, content, contentInner, searchInput: null, searchTimer: null };
 }
 
 function updateThemeButton() {
@@ -142,10 +150,114 @@ function applyWorkspaceLook() {
   if (shell) {
     if (shell.wsName && store.workspace) shell.wsName.textContent = store.workspace.name;
     if (shell.plus) shell.plus.style.display = store.workspace ? "" : "none";
+    if (shell.addRow) shell.addRow.style.display = store.workspace ? "" : "none";
     updateThemeButton();
   }
   document.title = store.workspace && store.workspace.name && store.workspace.name !== "我的工作区" ? `${store.workspace.name} · To Write` : "To Write";
   updateUndoButtons();
+}
+
+function sortTabsByTreeOrder(order) {
+  const pos = new Map((order || []).map((id, i) => [id, i]));
+  store.tabs.sort((a, b) => (pos.has(a.id) ? pos.get(a.id) : 1e9) - (pos.has(b.id) ? pos.get(b.id) : 1e9));
+}
+
+function cloneSidebarTree() {
+  return JSON.parse(JSON.stringify(store.workspace?.sidebarTree || []));
+}
+
+async function persistSidebarTree(tree, revert = null) {
+  if (!store.workspace) return;
+  const prevTree = revert?.oldTree ?? JSON.parse(JSON.stringify(store.workspace.sidebarTree || []));
+  const prevOrder = revert?.oldOrder ?? [...(store.workspace.tabOrder || [])];
+  const normalized = normalizeSidebarTree(tree, store.tabs || []);
+  const tabOrder = flattenTreeTabs(normalized);
+  store.workspace.sidebarTree = normalized;
+  store.workspace.tabOrder = tabOrder;
+  sortTabsByTreeOrder(tabOrder);
+  renderSidebar();
+  try {
+    await api.updateWorkspace({ sidebarTree: normalized, tabOrder });
+  } catch (e) {
+    store.workspace.sidebarTree = prevTree;
+    store.workspace.tabOrder = prevOrder;
+    sortTabsByTreeOrder(prevOrder);
+    renderSidebar();
+    toast(e.message || "保存分组失败", "error");
+  }
+}
+
+async function toggleSidebarGroup(groupId) {
+  if (!store.workspace) return;
+  const tree = cloneSidebarTree();
+  const g = findGroup(tree, groupId);
+  if (!g) return;
+  g.collapsed = !g.collapsed;
+  await persistSidebarTree(tree);
+}
+
+async function createSidebarGroup(parentGroupId = null) {
+  if (!store.workspace) return;
+  if (parentGroupId) {
+    const check = cloneSidebarTree();
+    if (!findGroup(check, parentGroupId)) return;
+  }
+  const name = await promptDialog({
+    title: parentGroupId ? "新建子分组" : "新建分组",
+    label: "分组名称",
+    value: "新分组",
+    confirmText: "创建",
+  });
+  if (name === null) return;
+  const v = name.trim();
+  if (!v) { toast("请填写分组名称", "error"); return; }
+  const tree = cloneSidebarTree();
+  const g = addGroupNode(tree, v, parentGroupId);
+  if (!g) { toast("找不到父分组", "error"); return; }
+  await persistSidebarTree(tree);
+  toast("已创建分组");
+}
+
+async function renameSidebarGroup(groupId, oldName) {
+  if (!store.workspace) return;
+  const name = await promptDialog({ title: "重命名分组", label: "分组名称", value: oldName || "", confirmText: "保存" });
+  if (name === null) return;
+  const v = name.trim();
+  if (!v) { toast("分组名称不能为空", "error"); return; }
+  const tree = cloneSidebarTree();
+  if (!renameGroupNode(tree, groupId, v)) return;
+  await persistSidebarTree(tree);
+  toast("已重命名分组");
+}
+
+async function deleteSidebarGroup(groupId, name) {
+  if (!store.workspace) return;
+  const ok = await confirmDialog({
+    title: `删除分组“${name}”？`,
+    message: "组内的选项卡和子分组会移到上一级，不会被删除。",
+    confirmText: "删除分组", cancelText: "取消", danger: true,
+  });
+  if (!ok) return;
+  const tree = cloneSidebarTree();
+  if (!removeGroupKeepChildren(tree, groupId)) return;
+  await persistSidebarTree(tree);
+  toast("已删除分组");
+}
+
+function openSidebarGroupMenu(anchor, group) {
+  openMenu(anchor, [
+    { label: "新建子分组", icon: "folder-plus", onClick: () => createSidebarGroup(group.id) },
+    { label: "重命名分组", icon: "edit", onClick: () => renameSidebarGroup(group.id, group.name) },
+    { sep: true },
+    { label: "删除分组", icon: "trash", danger: true, onClick: () => deleteSidebarGroup(group.id, group.name) },
+  ], { align: "left" });
+}
+
+async function moveSidebarNode(dragRef, targetRef, place) {
+  const tree = cloneSidebarTree();
+  const res = moveNode(tree, dragRef, targetRef, place);
+  if (!res.moved) return;
+  await persistSidebarTree(tree);
 }
 
 function renderSidebar() {
@@ -156,40 +268,182 @@ function renderSidebar() {
     applyWorkspaceLook();
     return;
   }
-  const tabs = store.tabs || [];
-  tabs.forEach((tab, idx) => {
+  const tree = normalizeSidebarTree(store.workspace.sidebarTree, store.tabs || []);
+  store.workspace.sidebarTree = tree;
+  const drag = sidebarDrag;
+
+  const clearDropMarks = (keep = null) => {
+    shell.tabList.querySelectorAll(".side-drop-before, .side-drop-after, .side-drop-inside, .drop-inside").forEach((el) => {
+      if (el !== keep) el.classList.remove("side-drop-before", "side-drop-after", "side-drop-inside", "drop-inside");
+    });
+  };
+  const rowPlace = (row, e, kind) => {
+    const r = row.getBoundingClientRect();
+    const ratio = r.height ? (e.clientY - r.top) / r.height : 0.5;
+    if (kind === "group") {
+      if (ratio <= 0.28) return "before";
+      if (ratio >= 0.72) return "after";
+      return "inside";
+    }
+    return ratio < 0.5 ? "before" : "after";
+  };
+  const markDrop = (el, place, kind) => {
+    el.classList.toggle("side-drop-before", place === "before");
+    el.classList.toggle("side-drop-after", place === "after");
+    el.classList.toggle("side-drop-inside", place === "inside" && kind === "group");
+  };
+  const endDrag = () => {
+    clearDropMarks();
+    document.body.classList.remove("side-dragging");
+    drag.ref = null; drag.kind = null; drag.suppressUntil = Date.now() + 180;
+  };
+  const attachDrop = (el, ref, kind, forcePlace = null) => {
+    el.addEventListener("dragover", (e) => {
+      if (!drag.ref) return;
+      const place = forcePlace || rowPlace(el, e, kind);
+      if (!canMoveNode(store.workspace.sidebarTree, drag.ref, ref, place)) {
+        el.classList.remove("side-drop-before", "side-drop-after", "side-drop-inside", "drop-inside");
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      clearDropMarks(el);
+      if (forcePlace === "inside" && el.classList.contains("side-children")) {
+        el.classList.add("side-drop-inside");
+      } else {
+        markDrop(el, place, kind);
+      }
+      try { e.dataTransfer.dropEffect = "move"; } catch (_) {}
+    });
+    el.addEventListener("dragleave", (e) => {
+      if (!el.contains(e.relatedTarget)) el.classList.remove("side-drop-before", "side-drop-after", "side-drop-inside", "drop-inside");
+    });
+    el.addEventListener("drop", async (e) => {
+      if (!drag.ref) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const place = forcePlace || rowPlace(el, e, kind);
+      const dragRef = drag.ref;
+      el.classList.remove("side-drop-before", "side-drop-after", "side-drop-inside", "drop-inside");
+      endDrag();
+      if (canMoveNode(store.workspace.sidebarTree, dragRef, ref, place)) {
+        await moveSidebarNode(dragRef, ref, place);
+      }
+    });
+  };
+  const attachDragSource = (row, ref, kind) => {
+    row.setAttribute("draggable", "true");
+    row.addEventListener("pointerdown", (e) => {
+      drag.blocked = !!(e.target.closest && e.target.closest(".side-group-more, .side-tab-copy"));
+    });
+    row.addEventListener("dragstart", (e) => {
+      if (drag.blocked) { e.preventDefault(); return; }
+      drag.ref = ref; drag.kind = kind; drag.suppressUntil = Date.now() + 350;
+      try {
+        e.dataTransfer.setData("text/tw-side-ref", ref);
+        e.dataTransfer.effectAllowed = "move";
+      } catch (_) {}
+      row.classList.add("dragging");
+      document.body.classList.add("side-dragging");
+    });
+    row.addEventListener("dragend", () => {
+      row.classList.remove("dragging");
+      endDrag();
+    });
+  };
+  const attachRootDrop = (el) => {
+    el.addEventListener("dragover", (e) => {
+      if (!drag.ref) return;
+      if (!canMoveNode(store.workspace.sidebarTree, drag.ref, null, "root-end")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      clearDropMarks(el);
+      el.classList.add("side-drop-inside");
+      try { e.dataTransfer.dropEffect = "move"; } catch (_) {}
+    });
+    el.addEventListener("dragleave", (e) => {
+      if (!el.contains(e.relatedTarget)) el.classList.remove("side-drop-inside");
+    });
+    el.addEventListener("drop", async (e) => {
+      if (!drag.ref) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const dragRef = drag.ref;
+      el.classList.remove("side-drop-inside");
+      endDrag();
+      await moveSidebarNode(dragRef, null, "root-end");
+    });
+  };
+
+  const tabNode = (tabId) => {
+    const tab = tabById(tabId);
+    if (!tab) return null;
     const active = tab.id === store.activeTabId;
     const count = tab.kind === "extension" ? 0 : (tab._entryCount ?? getEntries(tab.id).length);
-    const item = h("button", {
-      class: "tab-item" + (active ? " active" : ""), dataset: { id: tab.id }, draggable: "true", title: tab.name,
+    const ref = tabRef(tab.id);
+    const btn = h("button", {
+      class: "tab-item" + (active ? " active" : ""), dataset: { id: tab.id }, title: tab.name,
       style: { "--tab-color": tab.color || "var(--accent)" },
-      on: {
-        click: () => selectTab(tab.id),
-        dragstart: (e) => { e.dataTransfer.setData("text/tab-id", tab.id); e.dataTransfer.effectAllowed = "move"; item.classList.add("dragging"); },
-        dragend: () => item.classList.remove("dragging"),
-        dragover: (e) => { e.preventDefault(); item.classList.add("drag-over"); },
-        dragleave: () => item.classList.remove("drag-over"),
-        drop: async (e) => {
-          e.preventDefault(); item.classList.remove("drag-over");
-          const src = e.dataTransfer.getData("text/tab-id");
-          if (!src || src === tab.id) return;
-          const order = store.tabs.map((t) => t.id).filter((id) => id !== src);
-          const at = order.indexOf(tab.id);
-          order.splice(at, 0, src);
-          try {
-            await api.updateWorkspace({ tabOrder: order });
-            store.workspace.tabOrder = order;
-            store.tabs.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-            renderSidebar();
-          } catch (err) { toast(err.message || "排序失败", "error"); }
-        },
-      },
+      on: { click: () => { if (Date.now() < drag.suppressUntil) return; selectTab(tab.id); } },
     },
       h("span", { class: "tab-ico" }, ic(tab.icon || (tab.kind === "extension" ? "puzzle" : "layers"), 16)),
       h("span", { class: "tab-name", text: tab.name }),
       count ? h("span", { class: "tab-count", text: String(count) }) : null);
-    shell.tabList.appendChild(item);
-  });
+    const copyBtn = h("button", {
+      class: "side-tab-copy", type: "button", title: "复制选项卡", "aria-label": `复制选项卡：${tab.name}`,
+      on: { click: (e) => { e.stopPropagation(); duplicateTab(tab); } },
+    }, ic("copy", 13));
+    const row = h("div", { class: "side-node side-tab-node", dataset: { kind: "tab", ref } }, btn, copyBtn);
+    attachDragSource(row, ref, "tab");
+    attachDrop(row, ref, "tab");
+    return row;
+  };
+
+  const groupNode = (group) => {
+    const ref = groupRef(group.id);
+    const total = countGroupTabs(group);
+    const toggleBtn = h("button", {
+      class: "side-group-toggle", type: "button", title: group.collapsed ? "展开分组" : "收起分组",
+      "aria-label": group.collapsed ? `展开分组：${group.name}` : `收起分组：${group.name}`,
+      "aria-expanded": group.collapsed ? "false" : "true",
+      on: { click: (e) => { e.stopPropagation(); toggleSidebarGroup(group.id); } },
+    }, ic("chevron-down", 14));
+    const nameBtn = h("button", { class: "side-group-name", type: "button", title: "展开 / 收起分组", on: { click: () => toggleSidebarGroup(group.id) } }, group.name);
+    const moreBtn = h("button", {
+      class: "side-group-more", type: "button", title: "分组菜单", "aria-label": `分组菜单：${group.name}`,
+      on: { click: (e) => { e.stopPropagation(); openSidebarGroupMenu(moreBtn, group); } },
+    }, ic("more", 14));
+    const row = h("div", { class: "side-node side-group-row", dataset: { kind: "group", ref } },
+      toggleBtn,
+      h("span", { class: "side-group-ico" }, ic("folder", 15)),
+      nameBtn,
+      total ? h("span", { class: "side-group-count", text: String(total) }) : null,
+      moreBtn);
+    attachDragSource(row, ref, "group");
+    attachDrop(row, ref, "group");
+    const wrap = h("div", { class: "side-group" + (group.collapsed ? " collapsed" : ""), dataset: { groupId: group.id } }, row);
+    if (!group.collapsed) {
+      const kids = h("div", { class: "side-children" });
+      attachDrop(kids, ref, "group", "inside");
+      for (const child of group.children || []) {
+        if (child.type === "tab") { const el = tabNode(child.tabId); if (el) kids.append(el); }
+        else kids.append(groupNode(child));
+      }
+      const tail = h("div", { class: "side-child-tail" + (total ? "" : " empty"), text: total ? "拖到此处放入分组末尾" : "空分组，拖动到这里" });
+      attachDrop(tail, ref, "group", "inside");
+      kids.append(tail);
+      wrap.append(kids);
+    }
+    return wrap;
+  };
+
+  for (const node of tree) {
+    if (node.type === "tab") { const el = tabNode(node.tabId); if (el) shell.tabList.append(el); }
+    else shell.tabList.append(groupNode(node));
+  }
+  const rootDrop = h("div", { class: "side-root-drop", text: "拖到此处移到顶层" });
+  attachRootDrop(rootDrop);
+  shell.tabList.append(rootDrop);
   applyWorkspaceLook();
 }
 
@@ -595,23 +849,32 @@ async function createBlankTab(name, kind, description, selectedViews = null, ico
     openTabEditor({ draft, isNew: true, sampleValues: {} });
     return;
   }
-  const visualFields = [...baseFields,
-    { id: "group", label: "分组", type: "select", span: 1, options: ["分组 1", "分组 2", "分组 3"], hint: "在选项卡编辑器里改分组名称；组视图会按它分组" }];
-  const chosen = Array.isArray(selectedViews) && selectedViews.length ? selectedViews : ["gallery", "list", "board"];
+  const chosenRaw = Array.isArray(selectedViews) && selectedViews.length ? selectedViews : ["gallery", "list", "board"];
+  const selected = ["gallery", "list", "board"].filter((k) => chosenRaw.includes(k));
+  if (!selected.length) selected.push("gallery");
+  const hasGallery = selected.includes("gallery");
+  const hasBoard = selected.includes("board");
+  const visualFields = [
+    { id: "title", label: "标题", type: "title", required: true, span: 2, placeholder: "给这个条目起个标题" },
+  ];
+  if (hasGallery) {
+    visualFields.push({ id: "display", label: "展示图", type: "display", span: 1, aspect: "3:4" });
+  }
+  if (hasBoard) {
+    visualFields.push({ id: "group", label: "分组", type: "group", span: 1, hideInView: true, options: ["分组 1", "分组 2", "分组 3"] });
+  }
   const builders = {
-    gallery: () => ({ id: "gallery", type: "gallery", name: "画廊", coverField: "display", titleField: "title", subtitleFields: [], cardFields: [], aspect: "3:4", columns: "auto" }),
+    gallery: () => ({ id: "gallery", type: "gallery", name: "画廊", coverField: hasGallery ? "display" : null, titleField: "title", subtitleFields: [], cardFields: [], aspect: "3:4", columns: "auto" }),
     list: () => ({ id: "list", type: "list", name: "列表", titleField: "title", subtitleFields: [], metaFields: [] }),
-    board: () => ({ id: "board", type: "board", name: "组", groupBy: "group", cardFields: [] }),
+    board: () => ({ id: "board", type: "board", name: "组", groupBy: hasBoard ? "group" : null, cardFields: [] }),
   };
-  const views = [];
-  for (const k of ["gallery", "list", "board"]) if (chosen.includes(k)) views.push(builders[k]());
-  if (!views.length) views.push(builders.gallery());
+  const views = selected.map((k) => builders[k]());
   const isFree = kind === "free";
   const draft = {
     format: "towrite.tab/v1", version: 1, id, name, kind: isFree ? "free" : "collection", description,
     icon: icon || (isFree ? "file" : "layers"), color, entryLabel: isFree ? "表单" : "条目",
-    titleField: "title", coverField: "display", subtitleFields: [],
-    sections: [{ id: "basic", title: "基本信息", fields: ["title", "display", "group"] }],
+    titleField: "title", coverField: hasGallery ? "display" : null, subtitleFields: [],
+    sections: [{ id: "basic", title: "基本信息", fields: visualFields.map((f) => f.id) }],
     fields: visualFields,
     views,
     defaultView: views[0].id,
@@ -836,6 +1099,7 @@ function openWorkspaceMenu(anchor) {
     { label: "导出工作区", icon: "download", onClick: exportWorkspace },
     { label: "立即备份", icon: "clock", onClick: backupNow },
     { label: "备份记录", icon: "folder", onClick: openBackupsModal },
+    { label: "新建选项卡组", icon: "folder-plus", onClick: () => createSidebarGroup(null) },
     { sep: true },
     { label: "清空工作区", icon: "trash", danger: true, onClick: clearWorkspace },
     { sep: true },
@@ -1057,7 +1321,7 @@ async function exitApp() {
 }
 
 function openAboutModal() {
-  const version = store.app?.version || "1.0.3";
+  const version = store.app?.version || "1.0.4";
   const row = (k, v) => h("div", { class: "about-row" }, h("span", { class: "about-k", text: k }), h("span", { class: "about-v", text: v }));
   const body = h("div", { class: "about-box" },
     h("div", { class: "about-head" },

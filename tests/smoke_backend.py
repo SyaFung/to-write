@@ -61,7 +61,7 @@ def main():
         return payload
 
     b = call("GET", "/api/bootstrap")
-    assert b["tabs"] == [] and b["app"]["version"] == "1.0.3", b["app"]
+    assert b["tabs"] == [] and b["app"]["version"] == "1.0.4", b["app"]
     tpls = call("GET", "/api/templates")["templates"]
     print("templates:", [(t["id"], t["name"]) for t in tpls])
 
@@ -147,13 +147,19 @@ def main():
         if tid == "novel-chapters":
             assert [f["label"] for f in tt["fields"]] == ["标题", "卷选择", "小说"], tt["fields"]
             vol = next(f for f in tt["fields"] if f["id"] == "volume")
-            assert vol["type"] == "select" and vol["hideInView"] is True and vol["options"] == ["第一卷", "第二卷", "第三卷"], vol
+            assert vol["type"] == "group" and vol["hideInView"] is True and vol["options"] == ["第一卷", "第二卷", "第三卷"], vol
             assert [(v["type"], v["name"]) for v in tt["views"]] == [("list", "列表"), ("board", "组")], tt["views"]
             assert tt["defaultView"] == "list" and tt["views"][1]["groupBy"] == "volume", tt
             novel_entries = call("GET", "/api/tabs/novel-chapters/entries")["entries"]
             assert {e["values"].get("volume") for e in novel_entries} == {"第一卷", "第二卷"}, novel_entries
         if tid == "relationship-map":
             assert tt["kind"] == "graph" and len(call("GET", "/api/tabs/relationship-map/entries")["entries"]) == 3
+        if tid == "world-building":
+            wf = next(f for f in tt["fields"] if f["id"] == "type")
+            assert wf["type"] == "group" and wf["hideInView"] is True, wf
+        if tid == "relationship-notes":
+            sf = next(f for f in tt["fields"] if f["id"] == "stage")
+            assert sf["type"] == "group" and sf["hideInView"] is True, sf
     print("templates world/novel/relations/relationship-map ok")
 
     # tutorial page
@@ -310,6 +316,76 @@ def main():
     assert [(v["type"], v["name"]) for v in legacy["views"]] == [("list", "列表")], legacy["views"]
     assert legacy["defaultView"] == "list"
     print("legacy table view / remark migration ok")
+
+    # dedicated group field: legacy board select migrates to group (hidden by default);
+    # normal selects stay selects; board groupBy only accepts group fields
+    mig_tab = call("POST", "/api/tabs", {"tab": {
+        "format": "towrite.tab/v1", "version": 1, "id": "group-migrate", "name": "分组迁移", "kind": "collection",
+        "fields": [
+            {"id": "title", "type": "title", "label": "标题"},
+            {"id": "stage", "type": "select", "label": "阶段", "options": ["一", "二"]},
+            {"id": "kind", "type": "select", "label": "种类", "options": ["A", "B"]},
+        ],
+        "sections": [{"id": "s", "title": "内容", "fields": ["title", "stage", "kind"]}],
+        "views": [{"id": "board", "type": "board", "name": "组", "groupBy": "stage"}],
+    }})["tab"]
+    sf = next(f for f in mig_tab["fields"] if f["id"] == "stage")
+    kf = next(f for f in mig_tab["fields"] if f["id"] == "kind")
+    assert sf["type"] == "group" and sf["hideInView"] is True, sf
+    assert kf["type"] == "select" and "hideInView" not in kf, kf
+    grp_tab = call("POST", "/api/tabs", {"tab": {
+        "format": "towrite.tab/v1", "version": 1, "id": "group-defaults", "name": "分组默认", "kind": "collection",
+        "fields": [
+            {"id": "title", "type": "title", "label": "标题"},
+            {"id": "pick", "type": "select", "label": "单选", "options": ["a"]},
+            {"id": "g", "type": "group", "label": "分组字段", "options": ["组1"]},
+        ],
+        "sections": [{"id": "s", "title": "内容", "fields": ["title", "pick", "g"]}],
+        "views": [{"id": "board", "type": "board", "name": "组"}],
+    }})["tab"]
+    gf = next(f for f in grp_tab["fields"] if f["id"] == "g")
+    assert gf["hideInView"] is True, gf
+    assert grp_tab["views"][0]["groupBy"] == "g", grp_tab["views"]
+    bad_gb = call("POST", "/api/tabs", {"tab": {
+        "format": "towrite.tab/v1", "version": 1, "id": "group-bad", "name": "坏分组", "kind": "collection",
+        "fields": [{"id": "title", "type": "title", "label": "标题"}, {"id": "txt", "type": "text", "label": "文本"}],
+        "sections": [{"id": "s", "title": "内容", "fields": ["title", "txt"]}],
+        "views": [{"id": "board", "type": "board", "name": "组", "groupBy": "txt"}],
+    }}, expect=400)
+    assert bad_gb["code"] == "invalid_group_by", bad_gb
+    dup_group = call("POST", "/api/tabs", {"tab": {
+        "format": "towrite.tab/v1", "version": 1, "id": "group-dup", "name": "双分组", "kind": "collection",
+        "fields": [
+            {"id": "title", "type": "title", "label": "标题"},
+            {"id": "g1", "type": "group", "label": "分组", "options": ["A"]},
+            {"id": "g2", "type": "group", "label": "分组", "options": ["B"]},
+        ],
+        "sections": [{"id": "s", "title": "内容", "fields": ["title", "g1", "g2"]}],
+    }}, expect=400)
+    assert dup_group["code"] == "duplicate_special_field", dup_group
+    # changing a group field to another type with its board reference cleared persists as the new type
+    change_tab = call("POST", "/api/tabs", {"tab": {
+        "format": "towrite.tab/v1", "version": 1, "id": "group-change", "name": "改类型", "kind": "collection",
+        "fields": [
+            {"id": "title", "type": "title", "label": "标题"},
+            {"id": "g", "type": "group", "label": "分组", "hideInView": True, "options": ["A", "B"]},
+        ],
+        "sections": [{"id": "s", "title": "内容", "fields": ["title", "g"]}],
+        "views": [{"id": "list", "type": "list", "name": "列表", "titleField": "title"}, {"id": "board", "type": "board", "name": "组", "groupBy": "g"}],
+        "defaultView": "list",
+    }})["tab"]
+    defn = call("GET", "/api/tabs/group-change")["tab"]
+    gf_change = next(f for f in defn["fields"] if f["id"] == "g")
+    gf_change["type"] = "select"
+    bv = next(v for v in defn["views"] if v.get("type") == "board")
+    bv["groupBy"] = None
+    call("PATCH", "/api/tabs/group-change", {"tab": defn})
+    changed = call("GET", "/api/tabs/group-change")["tab"]
+    changed_g = next(f for f in changed["fields"] if f["id"] == "g")
+    changed_bv = next(v for v in changed["views"] if v.get("type") == "board")
+    assert changed_g["type"] == "select", changed_g
+    assert changed_bv["groupBy"] is None, changed_bv
+    print("group field defaults/migration/validation/type-change ok")
 
     # free-kind tab: every entry can override its own form; title/search/values/history/export follow it
     free_tab = call("POST", "/api/tabs", {"tab": {
@@ -481,6 +557,69 @@ def main():
     assert "prefs-del-test" not in ws_del["uiPrefs"] and ws_del["lastTabId"] is None, ws_del
     print("uiPrefs manual order ok")
 
+    # sidebar nested tab tree: sanitize, derive tabOrder/tab list order, create appends, delete removes
+    for tid, nm in (("tree-tab-1", "树一"), ("tree-tab-2", "树二")):
+        call("POST", "/api/tabs", {"tab": {"format": "towrite.tab/v1", "version": 1, "id": tid, "name": nm,
+                                           "kind": "collection", "fields": [], "sections": []}})
+    call("PATCH", "/api/workspace", {"sidebarTree": [
+        {"type": "group", "id": "grp-a", "name": "小说分组", "collapsed": False, "children": [
+            {"type": "tab", "tabId": "tree-tab-1"},
+            {"type": "group", "id": "grp-b", "name": "子分组", "collapsed": True, "children": [
+                {"type": "tab", "tabId": "tree-tab-2"},
+                {"type": "tab", "tabId": "tree-tab-2"},
+            ]},
+            {"type": "tab", "tabId": "no-such-tab"},
+        ]},
+        {"type": "tab", "tabId": "tree-tab-1"},
+    ]})
+    bt = call("GET", "/api/bootstrap")
+    tree = bt["workspace"]["sidebarTree"]
+    assert tree[0]["type"] == "group" and tree[0]["id"] == "grp-a" and tree[0]["name"] == "小说分组", tree
+    kids = tree[0]["children"]
+    assert kids[0] == {"type": "tab", "tabId": "tree-tab-1"}, kids
+    assert kids[1]["type"] == "group" and kids[1]["id"] == "grp-b" and kids[1]["collapsed"] is True, kids[1]
+    assert kids[1]["children"] == [{"type": "tab", "tabId": "tree-tab-2"}], kids[1]["children"]
+    flat = []
+
+    def _walk(nodes):
+        for n in nodes:
+            if n["type"] == "tab":
+                flat.append(n["tabId"])
+            else:
+                _walk(n["children"])
+
+    _walk(tree)
+    assert flat[:2] == ["tree-tab-1", "tree-tab-2"] and len(flat) == len(set(flat)), flat
+    assert bt["workspace"]["tabOrder"] == flat, (bt["workspace"]["tabOrder"], flat)
+    assert [t["id"] for t in bt["tabs"]] == flat
+    # creating a tab appends it to the root of an existing tree; deleting a nested tab removes its node
+    call("POST", "/api/tabs", {"tab": {"format": "towrite.tab/v1", "version": 1, "id": "tree-tab-3", "name": "树三",
+                                       "kind": "collection", "fields": [], "sections": []}})
+    bt2 = call("GET", "/api/bootstrap")
+    assert bt2["workspace"]["sidebarTree"][-1] == {"type": "tab", "tabId": "tree-tab-3"}, bt2["workspace"]["sidebarTree"]
+    assert bt2["workspace"]["tabOrder"][-1] == "tree-tab-3"
+    call("DELETE", "/api/tabs/tree-tab-2")
+    bt3 = call("GET", "/api/bootstrap")
+    flat3 = []
+
+    def _walk3(nodes):
+        for n in nodes:
+            if n["type"] == "tab":
+                flat3.append(n["tabId"])
+            else:
+                _walk3(n["children"])
+
+    _walk3(bt3["workspace"]["sidebarTree"])
+    assert "tree-tab-2" not in flat3 and "tree-tab-1" in flat3, flat3
+    assert any(n.get("id") == "grp-b" for n in bt3["workspace"]["sidebarTree"][0]["children"]), bt3["workspace"]["sidebarTree"]
+    for tid in ("tree-tab-1", "tree-tab-3"):
+        call("DELETE", f"/api/tabs/{tid}")
+    # resetting to an empty patch array produces a flat tree for all remaining tabs
+    call("PATCH", "/api/workspace", {"sidebarTree": []})
+    flat_reset = call("GET", "/api/bootstrap")["workspace"]["sidebarTree"]
+    assert all(n.get("type") == "tab" for n in flat_reset) and len(flat_reset) > 0, flat_reset
+    print("sidebar tab tree sanitize/order/create/delete ok")
+
     # window close saves pending edits, schedules shutdown; page-alive cancels (reload case)
     call("PATCH", "/api/tabs/oc-archive/entries/oc-linwu", {"values": {"identity": "旧书店老板"}})
     wc = call("POST", "/api/window-close", {"saves": [
@@ -505,6 +644,7 @@ def main():
     boot_after = call("GET", "/api/bootstrap")
     assert boot_after["tabs"] == [] and boot_after["fieldTypes"] == []
     assert boot_after["workspace"]["name"] == "清空测试工作区" and boot_after["workspace"]["theme"] == "dark"
+    assert boot_after["workspace"]["sidebarTree"] == [], boot_after["workspace"]
     assert not any((tmp / "tabs").glob("*.json")) and not any((tmp / "novels").glob("*.json"))
     assert (tmp / "backups" / bk["name"]).exists()
     print("clear workspace ok")

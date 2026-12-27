@@ -1,6 +1,7 @@
 // Data access helpers shared by views, fields, editor and app shell.
 import { api } from "./api.js";
 import { store, tabById, getEntries, setEntries, emit, dropTabCache, activeTab } from "./context.js";
+import { normalizeSidebarTree } from "./sidebar_tree.js";
 
 const loading = new Map();
 
@@ -15,6 +16,9 @@ export async function refreshBootstrap() {
   store.tabs = data.tabs || [];
   store.extensions = data.extensions || {};
   store.fieldTypes = data.fieldTypes || [];
+  if (store.workspace) {
+    store.workspace.sidebarTree = normalizeSidebarTree(store.workspace.sidebarTree, store.tabs);
+  }
   applyTheme(store.workspace ? store.workspace.theme : "light");
   // drop caches of removed tabs + sync count cache
   const ids = new Set(store.tabs.map((t) => t.id));
@@ -231,7 +235,7 @@ export function displayValue(field, value) {
     case "progress": return `${Number(value) || 0}%`;
     case "boolean": return value ? "是" : "否";
     case "multiselect": return Array.isArray(value) ? value.join("、") : String(value);
-    case "select": return String(value);
+    case "select": case "group": return String(value);
     case "date": return String(value);
     case "link": return String(value);
     case "image": return value?.caption || "";

@@ -14,7 +14,7 @@ const isLayout = (t) => t === "section" || t === "note" || t === "box" || t === 
 const isBox = (t) => t === "box";
 const isValueType = (t) => !["section", "note", "box", "formula", "spacer"].includes(t);
 const TITLEABLE_TYPES = ["title", "text", "longtext", "richtext"];
-const GALLERY_NOTE_TYPES = new Set(["text", "longtext", "richtext", "number", "rating", "progress", "select", "multiselect", "date", "boolean", "color", "link", "formula", "novel"]);
+const GALLERY_NOTE_TYPES = new Set(["text", "longtext", "richtext", "number", "rating", "progress", "select", "group", "multiselect", "date", "boolean", "color", "link", "formula", "novel"]);
 
 function defaultBoxLayout() {
   return { columns: 2, gap: 16, padding: 16, background: "", border: true, radius: 12, showLabel: false };
@@ -134,6 +134,17 @@ function defaultValueFor(f) {
   }
 }
 
+function syncBoardGroupViews(d) {
+  const leaves = leafDeepFields(d.fields);
+  const groups = leaves.filter((f) => f.type === "group");
+  const groupIds = new Set(groups.map((f) => f.id));
+  const fallback = groups[0]?.id || null;
+  for (const v of d.views || []) {
+    if (!v || v.type !== "board") continue;
+    if (!v.groupBy || !groupIds.has(v.groupBy)) v.groupBy = fallback;
+  }
+}
+
 function ensurePreviewDefaults(d, pv) {
   for (const f of leafDeepFields(d.fields)) {
     if (["section", "note", "formula"].includes(f.type)) continue;
@@ -202,6 +213,7 @@ function normalizeDraft(def) {
   }
   d.subtitleFields = (Array.isArray(d.subtitleFields) ? d.subtitleFields : []).filter((x) => leafIds.has(x));
   if (!d.presets || typeof d.presets !== "object") d.presets = {};
+  syncBoardGroupViews(d);
   return d;
 }
 
@@ -234,7 +246,7 @@ export function closeTabEditor(force = false) {
   overlay.remove(); overlay = null; S = null;
 }
 
-export function openTabEditor({ draft, isNew = false, sampleValues = null, heading = "", saveLabel = "", contextLabel = "", notice = "", onSave = null, closePayload = null, exportName = "" }) {
+export function openTabEditor({ draft, isNew = false, sampleValues = null, heading = "", saveLabel = "", contextLabel = "", notice = "", showViews = true, onSave = null, closePayload = null, exportName = "" }) {
   if (overlay) closeTabEditor(true);
   const d = normalizeDraft(draft);
   const pv = sampleValues ? clone(sampleValues) : {};
@@ -242,12 +254,12 @@ export function openTabEditor({ draft, isNew = false, sampleValues = null, headi
   const firstField = d.fields[0];
   S = {
     draft: d, isNew, dirty: false,
-    heading, saveLabel, contextLabel: contextLabel || "选项卡", notice, onSave, closePayload, exportName,
+    heading, saveLabel, contextLabel: contextLabel || "选项卡", notice, showViews, onSave, closePayload, exportName,
     selectedId: firstField?.id || null,
     addTarget: null,
     paletteTab: "basic", mode: "visual",
     previewValues: pv, jsonText: "", jsonError: "",
-    multi: false, checked: new Set(),
+    multi: false, checked: new Set(), collapsedSections: new Set(),
   };
   S.addTarget = autoAddTarget();
   S.histIndex = 0;
@@ -431,6 +443,78 @@ function resolveAddTarget() {
   return { container: sec.fields, box: null, section: sec, kind: "section" };
 }
 
+const BUILTIN_VIEW_LABELS = { gallery: "画廊", list: "列表", board: "组" };
+
+function makeDefaultEditorView(d, type) {
+  const used = new Set((d.views || []).map((v) => v.id));
+  let id = type, n = 2;
+  while (used.has(id)) id = `${type}${n++}`;
+  if (type === "gallery") {
+    return { id, type: "gallery", name: "画廊", coverField: d.coverField ?? null, titleField: d.titleField ?? null,
+      subtitleFields: [...(d.subtitleFields || [])], cardFields: [], aspect: "3:4", columns: "auto" };
+  }
+  if (type === "list") {
+    return { id, type: "list", name: "列表", titleField: d.titleField ?? null,
+      subtitleFields: [...(d.subtitleFields || [])], metaFields: [] };
+  }
+  const gf = leafDeepFields(d.fields).find((f) => f.type === "group");
+  return { id, type: "board", name: "组", groupBy: gf?.id || null, cardFields: [] };
+}
+
+function renderViewChooser(d) {
+  if (!S.showViews || d.kind === "page" || d.kind === "graph") return null;
+  if (!Array.isArray(d.views)) d.views = [];
+  const removeViewType = (type) => {
+    const remaining = d.views.filter((v) => v.type !== type);
+    if (!remaining.length) { toast("至少保留一个显示视图"); mountLeft(); return; }
+    d.views = remaining;
+    if (!d.views.some((x) => x.id === d.defaultView)) d.defaultView = d.views[0].id;
+    markDirty(); mountLeft();
+  };
+  const toggleBuiltin = (type, on) => {
+    if (on) {
+      if (!d.views.some((v) => v.type === type)) {
+        const v = makeDefaultEditorView(d, type);
+        d.views.push(v);
+        if (!d.defaultView || !d.views.some((x) => x.id === d.defaultView)) d.defaultView = v.id;
+      }
+      markDirty(); mountLeft();
+      return;
+    }
+    removeViewType(type);
+  };
+  const checks = [];
+  for (const type of ["gallery", "list", "board"]) {
+    const existing = d.views.find((v) => v.type === type);
+    const label = existing?.name || BUILTIN_VIEW_LABELS[type];
+    checks.push(h("label", { class: "ed-view-check", title: `在选项卡顶部显示“${label}”视图` },
+      h("input", { type: "checkbox", checked: !!existing, on: { change: (e) => toggleBuiltin(type, e.target.checked) } }),
+      h("span", { text: label })));
+  }
+  for (const v of [...d.views]) {
+    if (BUILTIN_VIEW_LABELS[v.type]) continue;
+    checks.push(h("label", { class: "ed-view-check", title: `自定义视图：${v.type}` },
+      h("input", { type: "checkbox", checked: true, on: { change: (e) => {
+        if (e.target.checked) return;
+        const remaining = d.views.filter((x) => x.id !== v.id);
+        if (!remaining.length) { toast("至少保留一个显示视图"); mountLeft(); return; }
+        d.views = remaining;
+        if (!d.views.some((x) => x.id === d.defaultView)) d.defaultView = d.views[0].id;
+        markDirty(); mountLeft();
+      } } }),
+      h("span", { text: v.name || v.type })));
+  }
+  const defSel = h("select", {
+    class: "ed-view-default-select", "aria-label": "默认视图", title: "打开选项卡时默认使用的视图",
+    on: { change: (e) => { d.defaultView = e.target.value; markDirty(); } },
+  }, d.views.map((v) => h("option", { value: v.id, selected: d.defaultView === v.id }, v.name || BUILTIN_VIEW_LABELS[v.type] || v.type)));
+  return h("div", { class: "ed-views-panel" },
+    h("div", { class: "ed-views-head", text: "显示的视图" }),
+    h("div", { class: "ed-views-checks" }, checks),
+    h("div", { class: "ed-views-default" },
+      h("span", { class: "ed-views-default-label", text: "默认视图" }), defSel));
+}
+
 function renderLeft() {
   const d = S.draft;
   const wrap = h("div", { class: "ed-panel ed-left" });
@@ -438,12 +522,13 @@ function renderLeft() {
     h("button", { type: "button", class: "btn tiny ghost", on: { click: () => toggleMulti() } }, S.multi ? "退出多选" : "多选删除")));
   wrap.append(h("label", { class: "check-row ed-tab-option", title: "只影响打开条目后的查看页标题，不影响外部视图" },
     h("input", { type: "checkbox", checked: d.showEntryTitle !== false, on: { change: (e) => { d.showEntryTitle = e.target.checked; markDirty(); } } }), "打开条目后显示标题"));
-  wrap.append(h("div", { class: "ed-prop-hint", style: { margin: "0 0 8px" }, text: "仅影响条目页顶部的标题显示；外部视图（画廊 / 列表 / 组 / 关系图）的标题不受影响。" }));
   wrap.append(h("div", { class: "ed-title-align-row" },
     h("span", { class: "small faint", text: "条目标题对齐" }),
     h("div", { class: "seg", style: { flex: "1" } },
       [["left", "靠左"], ["center", "居中"], ["right", "靠右"]].map(([v, lab]) =>
         h("button", { type: "button", class: (d.titleAlign || "left") === v ? "active" : "", on: { click: () => { d.titleAlign = v; markDirty(); mountLeft(); schedulePreview(); } } }, lab)))));
+  const viewPanel = renderViewChooser(d);
+  if (viewPanel) wrap.append(viewPanel);
   const secWrap = h("div");
   const takenSec = new Set(d.sections.map((s) => s.id));
   void takenSec;
@@ -495,18 +580,31 @@ function renderLeft() {
   const drawSections = () => {
     clear(secWrap);
     d.sections.forEach((sec, si) => {
-      const secEl = h("div", { class: "ed-section" });
+      const secLabel = sec.title || "未命名分区";
+      const collapsed = !!(S.collapsedSections && S.collapsedSections.has(sec.id));
+      const secEl = h("div", { class: "ed-section" + (collapsed ? " collapsed" : "") });
+      const collapseBtn = h("button", {
+        type: "button", class: "mini-btn ed-sec-collapse",
+        title: collapsed ? "展开分区" : "收起分区",
+        "aria-label": `${collapsed ? "展开分区" : "收起分区"}：${secLabel}`,
+        "aria-expanded": collapsed ? "false" : "true",
+        on: { click: (e) => { e.stopPropagation(); toggleEditorSectionCollapsed(sec.id); } },
+      }, ic("chevron-down", 13));
       const titleInput = h("input", { type: "text", value: sec.title || "", placeholder: "分区标题", "aria-label": "分区标题", on: { input: (e) => { sec.title = e.target.value; markDirty(); schedulePreview(); } } });
-      const head = h("div", { class: "ed-section-head" }, titleInput,
+      const head = h("div", { class: "ed-section-head" }, collapseBtn, titleInput,
         h("label", { class: "ed-sec-toggle", title: "在条目页显示这个分区的标题" },
           h("input", { type: "checkbox", checked: sec.showTitle !== false, on: { change: (e) => { sec.showTitle = e.target.checked; markDirty(); drawSections(); schedulePreview(); } } }), h("span", { text: "标题" })),
         h("button", { type: "button", class: "mini-btn", title: "分区上移", disabled: si === 0, on: { click: () => { if (si === 0) return; [d.sections[si - 1], d.sections[si]] = [d.sections[si], d.sections[si - 1]]; markDirty(); drawSections(); schedulePreview(); } } }, ic("arrow-up", 13)),
         h("button", { type: "button", class: "mini-btn", title: "分区下移", disabled: si === d.sections.length - 1, on: { click: () => { if (si >= d.sections.length - 1) return; [d.sections[si + 1], d.sections[si]] = [d.sections[si], d.sections[si + 1]]; markDirty(); drawSections(); schedulePreview(); } } }, ic("arrow-down", 13)),
         h("button", { type: "button", class: "mini-btn danger", title: "删除分区", on: { click: () => removeSection(sec.id) } }, ic("trash", 13)));
       // clicking the section head selects this section as the add target
-      head.addEventListener("click", (e) => { if (e.target === titleInput) return; S.addTarget = "section:" + sec.id; });
+      head.addEventListener("click", (e) => { if (e.target === titleInput || e.target.closest(".ed-sec-collapse")) return; S.addTarget = "section:" + sec.id; });
       titleInput.addEventListener("focus", () => { S.addTarget = "section:" + sec.id; });
       secEl.append(head);
+      if (collapsed) {
+        secWrap.appendChild(secEl);
+        return;
+      }
       const fwrap = h("div", { class: "ed-section-fields" });
       if (!sec.fields.length) fwrap.append(h("div", { class: "faint small", style: { padding: "10px 12px" }, text: "这个分区还没有字段。从下方添加。" }));
       sec.fields.forEach((fid, fi) => {
@@ -618,15 +716,27 @@ function renderLeft() {
     types.forEach((t) => grid.append(h("button", { type: "button", class: "palette-chip", title: FIELD_TYPE_META[t]?.desc, on: { click: () => addType(t) } }, FIELD_TYPE_META[t]?.label || t)));
   }
   pal.append(grid);
-  pal.append(h("div", { class: "palette-hint", text: "“添加到”决定新字段放进哪个分区或 CSS 盒；字段可拖拽或点行尾箭头调整顺序。拓展字段类型在最后。" }));
   wrap.append(pal);
   return wrap;
+}
+
+function toggleEditorSectionCollapsed(sid) {
+  if (!S) return;
+  if (!(S.collapsedSections instanceof Set)) S.collapsedSections = new Set();
+  if (S.collapsedSections.has(sid)) S.collapsedSections.delete(sid);
+  else S.collapsedSections.add(sid);
+  const old = overlay?.querySelector("#ed-left");
+  const top = old?.scrollTop || 0;
+  mountLeft();
+  const next = overlay?.querySelector("#ed-left");
+  if (next) next.scrollTop = top;
 }
 
 function addSection() {
   const d = S.draft;
   const id = nextSectionId();
   d.sections.push({ id, title: "新分区", fields: [] });
+  S.collapsedSections?.delete?.(id);
   S.addTarget = "section:" + id;
   markDirty(); renderAll();
 }
@@ -646,6 +756,7 @@ async function removeSection(sid) {
     if (!ok) return;
   }
   d.sections.splice(idx, 1);
+  S.collapsedSections?.delete?.(sid);
   if (fieldIds.length) removeFields(fieldIds);
   if (S.addTarget === "section:" + sid) S.addTarget = autoAddTarget();
   markDirty(); renderAll();
@@ -665,6 +776,7 @@ function hasType(type, exceptId) {
 function specialGuard(type, exceptId) {
   if (type === "title" && hasType("title", exceptId)) { toast(`每个${S.contextLabel || "选项卡"}只能设置一个“标题”字段`); return false; }
   if (type === "display" && hasType("display", exceptId)) { toast(`每个${S.contextLabel || "选项卡"}只能设置一个“展示图”字段`); return false; }
+  if (type === "group" && hasType("group", exceptId)) { toast(`每个${S.contextLabel || "选项卡"}只能设置一个“分组”字段`); return false; }
   return true;
 }
 
@@ -782,6 +894,7 @@ function addType(type) {
   const f = newFieldOfType(type, id);
   placeNewField(f);
   afterSpecialAdd(f);
+  syncBoardGroupViews(d);
   S.selectedId = f.id;
   ensurePreviewDefaults(d, S.previewValues);
   if (type === "box") S.addTarget = "box:" + f.id;
@@ -800,9 +913,9 @@ function cleanupRefsAfterRemoval(removedIds) {
     if (v.titleField && !ids.has(v.titleField)) v.titleField = d.titleField && ids.has(d.titleField) ? d.titleField : pickTitle();
     if (v.coverField && !ids.has(v.coverField)) v.coverField = dedDisplay;
     if (v.thumbnailField && !ids.has(v.thumbnailField)) v.thumbnailField = null;
-    if (v.groupBy && !ids.has(v.groupBy)) v.groupBy = leaves.find((f) => f.type === "select")?.id || null;
     for (const k of ["subtitleFields", "cardFields", "metaFields", "columns"]) if (Array.isArray(v[k])) v[k] = v[k].filter((x) => ids.has(x));
   }
+  syncBoardGroupViews(d);
   if (!d.titleField || !ids.has(d.titleField)) d.titleField = pickTitle();
   if (!d.coverField || !ids.has(d.coverField)) d.coverField = dedDisplay;
   d.subtitleFields = (d.subtitleFields || []).filter((x) => ids.has(x));
@@ -1085,7 +1198,6 @@ function renderRight() {
   if (TITLEABLE_TYPES.includes(f.type)) {
     g1.append(h("label", { class: "check-row", title: "条目页顶部显示的名称取自这个字段" },
       h("input", { type: "checkbox", checked: d.titleField === f.id, on: { change: (e) => { d.titleField = e.target.checked ? f.id : null; markDirty(); mountRight(); } } }), "用作条目名称"));
-    g1.append(h("div", { class: "ed-prop-hint", text: "决定条目页顶部显示的名称；可选标题、单行文本、多行文本或富文本。外部视图的名称始终只读取“标题”类型字段。" }));
   }
   if (f.preset || Object.values(d.presets || {}).some((p) => p === f.preset)) {
     g1.append(prop("来源", h("div", { class: "small" }, h("span", { class: "tag accent", text: `预设 ${f.preset || "内置"}${f.preset ? " · 可覆盖" : ""}` }))));
@@ -1116,7 +1228,6 @@ function renderRight() {
   if (GALLERY_NOTE_TYPES.has(f.type)) {
     g2.append(h("label", { class: "check-row", title: "没有展示图时，在画廊便签卡片标题下方显示这个字段" },
       h("input", { type: "checkbox", checked: !!f.showInGalleryNote, on: { change: (e) => { f.showInGalleryNote = e.target.checked; markDirty(); } } }), "在无展示图的画廊便签中显示"));
-    g2.append(h("div", { class: "ed-prop-hint", text: "只对没有展示图的画廊卡片生效；按字段顺序显示在名称下方，显示不完自动省略。" }));
   }
   wrap.append(g2);
 
@@ -1159,6 +1270,7 @@ function renderRight() {
     g3.append(h("div", { class: "ed-prop-hint", text: "空白字段不保存数据，可放在分区或 CSS 盒里用于排版。" }));
   }
   if (f.type === "select") optText("options", "选项", "每行一个选项");
+  if (f.type === "group") optText("options", "选项", "每行一个选项");
   if (f.type === "multiselect") {
     optText("suggestions", "建议选项", "每行一个建议值，用户仍可新建标签");
     const maxIn = h("input", { type: "number", min: 0, value: f.max ?? "", on: { input: (e) => { f.max = e.target.value === "" ? undefined : Number(e.target.value); markDirty(); } } });
@@ -1237,7 +1349,6 @@ function renderRight() {
   // delete
   const g4 = h("div", { class: "ed-prop-group", style: { paddingTop: "2px" } });
   g4.append(h("button", { class: "btn small danger", on: { click: () => removeField(f.id) } }, ic("trash", 14), "删除字段"));
-  g4.append(h("div", { class: "ed-prop-hint", text: f.type === "box" ? "删除盒子会连同盒内字段一起删除；原始数据保留在隐藏区，可恢复。" : "删除后原始数据保留在隐藏区，可恢复。" }));
   wrap.append(g4);
   return wrap;
 }
@@ -1256,17 +1367,30 @@ function changeFieldType(f, newType) {
   const oldType = f.type;
   const d = S.draft;
   const defaults = newFieldOfType(newType, f.id);
+  const oldOptions = Array.isArray(f.options) && f.options.length ? clone(f.options) : null;
+  const oldSuggestions = Array.isArray(f.suggestions) && f.suggestions.length ? clone(f.suggestions) : null;
   const kept = {};
   for (const k of ["id", "label", "span", "required", "hint", "placeholder", "preset", "hideInView", "showInGalleryNote", "hideLabel"]) {
-    if (f[k] !== undefined) kept[k] = f[k];
+    if (f[k] !== undefined) {
+      if (k === "hideInView" && oldType === "group" && newType !== "group" && f[k] === true) continue;
+      kept[k] = f[k];
+    }
   }
   for (const k of Object.keys(f)) delete f[k];
   Object.assign(f, defaults, kept);
+  if (newType === "select" || newType === "group") {
+    if (oldOptions) f.options = oldOptions;
+    else if (oldType === "multiselect" && oldSuggestions) f.options = oldSuggestions;
+  }
+  if (newType === "multiselect") {
+    if (oldSuggestions) f.suggestions = oldSuggestions;
+    else if (oldType !== "multiselect" && oldOptions) f.suggestions = oldOptions;
+  }
   if (newType === "box") {
     f.fields = []; f.layout = defaultBoxLayout(); delete f.required; delete f.placeholder; delete f.showInGalleryNote;
   }
   const oldLabel = fieldTypeMeta(oldType)?.label || "";
-  if (["title", "display", "box", "spacer"].includes(newType) && (!f.label || f.label === oldLabel)) f.label = FIELD_TYPE_META[newType].label;
+  if (["title", "display", "group", "box", "spacer"].includes(newType) && (!f.label || f.label === oldLabel)) f.label = FIELD_TYPE_META[newType].label;
   if (customTypeId(newType) && (!f.label || f.label === oldLabel)) f.label = fieldTypeMeta(newType).label;
   if (oldType === "title" && d.titleField === f.id) {
     d.titleField = leafDeepFields(d.fields).find((x) => x.type === "title")?.id || leafDeepFields(d.fields).find((x) => ["text", "longtext", "richtext"].includes(x.type))?.id || null;
@@ -1276,6 +1400,7 @@ function changeFieldType(f, newType) {
     d.coverField = leafDeepFields(d.fields).find((x) => x.type === "display")?.id || null;
   }
   if (newType === "display" && !d.coverField) d.coverField = f.id;
+  syncBoardGroupViews(d);
   if (newType === "box") {
     delete S.previewValues[f.id];
     S.addTarget = "box:" + f.id;
@@ -1296,6 +1421,7 @@ async function saveEditor() {
   }
   const d = S.draft;
   if (!S.onSave && !String(d.name || "").trim()) { toast("请先填写选项卡名称", "error"); return; }
+  syncBoardGroupViews(d);
   // sanitize view refs using leaf field ids
   const leaves = leafDeepFields(d.fields);
   const leafIds = new Set(leaves.map((f) => f.id));
@@ -1305,7 +1431,7 @@ async function saveEditor() {
     if (v.titleField && !leafIds.has(v.titleField)) v.titleField = leafIds.has(d.titleField) ? d.titleField : null;
     if (v.coverField && !leafIds.has(v.coverField)) v.coverField = leaves.find((f) => f.type === "display")?.id || null;
     if (v.thumbnailField && !leafIds.has(v.thumbnailField)) v.thumbnailField = null;
-    if (v.groupBy && !leafIds.has(v.groupBy)) v.groupBy = null;
+    if (v.groupBy && !leafIds.has(v.groupBy)) v.groupBy = leaves.find((f) => f.type === "group")?.id || null;
     for (const k of ["subtitleFields", "cardFields", "metaFields", "columns"]) if (Array.isArray(v[k])) v[k] = v[k].filter((x) => leafIds.has(x));
   }
   if (d.titleField && !leafIds.has(d.titleField)) d.titleField = null;

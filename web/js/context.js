@@ -1,7 +1,7 @@
 // Shared mutable app state + tiny event bus.
 export const store = {
   token: "",
-  app: { name: "To Write", version: "1.0.3" },
+  app: { name: "To Write", version: "1.0.4" },
   workspace: null,
   tabs: [],
   extensions: {},
@@ -35,15 +35,17 @@ export function tabById(id) { return store.tabs.find((t) => t.id === id) || null
 export function activeTab() { return tabById(store.activeTabId); }
 
 export function tabUi(tabId) {
+  const tab = tabById(tabId);
+  const validViews = new Set([...(tab?.views || []).map((v) => v.id), "graph"]);
   if (!store.ui[tabId] || store.ui[tabId] === null) {
-    const tab = tabById(tabId);
     const saved = (store.workspace.uiPrefs && store.workspace.uiPrefs[tabId]) || {};
-    const validViews = new Set([...(tab?.views || []).map((v) => v.id), "graph"]);
     const view = saved.view && validViews.has(saved.view) ? saved.view : (tab?.defaultView || tab?.views?.[0]?.id || "gallery");
     store.ui[tabId] = {
       view, search: "", sort: saved.sort || "updated", favOnly: !!saved.favOnly,
       order: Array.isArray(saved.order) ? saved.order.filter((x) => typeof x === "string" && x) : [],
     };
+  } else if (tab && !validViews.has(store.ui[tabId].view)) {
+    store.ui[tabId].view = (tab.defaultView && validViews.has(tab.defaultView)) ? tab.defaultView : (tab.views?.[0]?.id || "gallery");
   }
   return store.ui[tabId];
 }

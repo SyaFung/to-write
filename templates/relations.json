@@ -54,7 +54,8 @@
     {
       "id": "stage",
       "label": "阶段",
-      "type": "select",
+      "type": "group",
+      "hideInView": true,
       "options": [
         "初识",
         "熟悉",

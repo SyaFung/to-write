@@ -34,7 +34,7 @@
     {
       "id": "volume",
       "label": "卷选择",
-      "type": "select",
+      "type": "group",
       "options": [
         "第一卷",
         "第二卷",

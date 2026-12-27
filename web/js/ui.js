@@ -57,6 +57,7 @@ const ICONS = {
   sparkles: '<path d="M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7L12 3z"/><path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/>',
   home: '<path d="M3.5 11L12 4l8.5 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-5.5h5V20"/>',
   leaf: '<path d="M20 4c-7.5 0-14 4-14 10 0 3 2 5 5 5 6 0 9-6.5 9-15z"/><path d="M4 20c3-5 7-8 12-10"/>',
+  "folder-plus": '<path d="M3.5 7A2 2 0 0 1 5.5 5h4l2 2.2h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7z"/><path d="M12 11v6M9 14h6"/>',
 };
 
 export function ic(name, size = 18, cls = "") {

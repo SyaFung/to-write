@@ -639,6 +639,7 @@ export async function editEntryForm() {
     heading: `编辑条目表单 · ${baseTitle}`,
     saveLabel: "保存表单",
     contextLabel: "表单",
+    showViews: false,
     exportName: `表单-${baseTitle}`.replace(/[\\/:*?"<>|]+/g, "_").slice(0, 80),
     closePayload: (d) => ({ kind: "entry_form", tabId, entryId, form: formPayloadOf(d) }),
     onSave: async (d) => {

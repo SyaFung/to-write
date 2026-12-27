@@ -12,13 +12,13 @@ LEGACY_FORMAT = "liubai.tab/v1"
 
 FIELD_TYPES = {
     "title", "display",
-    "text", "longtext", "richtext", "novel", "number", "rating", "progress", "select",
+    "text", "longtext", "richtext", "novel", "number", "rating", "progress", "select", "group",
     "multiselect", "date", "boolean", "color", "link",
     "image", "gallery", "file", "audio",
     "repeater", "table", "relation", "formula", "section", "note", "box", "spacer",
 }
 LAYOUT_TYPES = {"section", "note", "box", "spacer"}
-SINGLE_FIELD_TYPES = {"title": "标题", "display": "展示图"}
+SINGLE_FIELD_TYPES = {"title": "标题", "display": "展示图", "group": "分组"}
 VIEW_TYPES = {"gallery", "list", "board"}
 KINDS = {"collection", "page", "free", "extension", "graph"}
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -150,6 +150,8 @@ def _norm_field(raw, index: int, seen: set[str], depth: int = 0) -> dict:
         field["options"] = []
     if "suggestions" in field and not isinstance(field["suggestions"], list):
         field["suggestions"] = []
+    if ftype == "group" and "hideInView" not in field:
+        field["hideInView"] = True
     if ftype == "box":
         if depth >= 2:
             raise SchemaError(f"CSS 盒「{fid}」嵌套层级过深（最多两层）。", "box_too_deep", field_id=fid)
@@ -257,6 +259,25 @@ def migrate_tab(defn: dict) -> dict:
         valid_ids = {v.get("id") for v in d["views"] if isinstance(v, dict)}
         if d.get("defaultView") not in valid_ids:
             d["defaultView"] = d["views"][0].get("id") if d["views"] else None
+
+    # Board grouping now uses dedicated "group" fields. Convert legacy select fields that were
+    # referenced by a board view so existing tabs keep their grouping.
+    board_gb = {
+        v.get("groupBy") for v in d.get("views") or []
+        if isinstance(v, dict) and v.get("type") == "board" and isinstance(v.get("groupBy"), str) and v.get("groupBy")
+    }
+    if board_gb:
+        def convert_group_fields(fields):
+            for f in fields or []:
+                if not isinstance(f, dict):
+                    continue
+                if f.get("type") == "select" and f.get("id") in board_gb:
+                    f["type"] = "group"
+                    if "hideInView" not in f:
+                        f["hideInView"] = True
+                elif f.get("type") == "box" and isinstance(f.get("fields"), list):
+                    convert_group_fields(f["fields"])
+        convert_group_fields(d.get("fields"))
     return d
 
 
@@ -490,9 +511,12 @@ def validate_tab(defn: dict, *, generate_id: bool = True, strict_views: bool = T
             elif vtype == "board":
                 gb = v.get("groupBy")
                 if not gb:
-                    gb = next((f["id"] for f in leaves if f["type"] == "select"), None)
+                    gb = next((f["id"] for f in leaves if f["type"] == "group"), None)
                 if gb:
                     _check_refs([gb], "view.groupBy")
+                    target_field = next((f for f in leaves if f["id"] == gb), None)
+                    if target_field is not None and target_field.get("type") != "group":
+                        raise SchemaError("组视图的分组依据必须是“分组”。", "invalid_group_by", field_id=gb)
                 v["groupBy"] = gb
                 if isinstance(v.get("cardFields"), list):
                     _check_refs(v["cardFields"], "view.cardFields")
